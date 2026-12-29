@@ -25,8 +25,10 @@ async def send_brief(text: str, bot_token: str, chat_id: str) -> bool:
                     url,
                     json={
                         "chat_id": chat_id,
+                        # Plain text on purpose. Telegram's Markdown swallows square
+                        # brackets and rejects the whole message on a lone underscore,
+                        # which series IDs and URLs are full of.
                         "text": chunk,
-                        "parse_mode": "Markdown",
                         "disable_web_page_preview": True,
                     },
                 )
@@ -41,7 +43,7 @@ async def send_brief(text: str, bot_token: str, chat_id: str) -> bool:
 async def send_failure_alert(
     error: str, bot_token: str, chat_id: str
 ) -> bool:
-    text = f"⚠️ Brief failed. Check logs.\n\n`{error[:500]}`"
+    text = f"⚠️ Brief failed. Check logs.\n\n{error[:500]}"
     return await send_brief(text, bot_token, chat_id)
 
 
@@ -54,8 +56,11 @@ def _split_message(text: str) -> list[str]:
         if len(text) <= MAX_MESSAGE_LEN:
             chunks.append(text)
             break
-        # Split at last newline before limit
-        split_at = text.rfind("\n", 0, MAX_MESSAGE_LEN)
+        # Prefer a blank line, so a section (NUMBERS, PAPERWORK) stays in one message.
+        # Fall back to a line break, then to a hard cut.
+        split_at = text.rfind("\n\n", MAX_MESSAGE_LEN // 4, MAX_MESSAGE_LEN)
+        if split_at == -1:
+            split_at = text.rfind("\n", 0, MAX_MESSAGE_LEN)
         if split_at == -1:
             split_at = MAX_MESSAGE_LEN
         chunks.append(text[:split_at])

@@ -103,7 +103,7 @@ async def test_send_brief_posts_to_telegram():
     body = call_kwargs.kwargs.get("json") or call_kwargs[1].get("json")
     assert body["chat_id"] == "12345"
     assert body["text"] == "Test brief"
-    assert body["parse_mode"] == "Markdown"
+    assert "parse_mode" not in body  # plain text: brackets and underscores must arrive untouched
     assert body["disable_web_page_preview"] is True
 
 
@@ -175,3 +175,22 @@ async def test_failure_alert_truncates_long_errors():
     text = mock_send.call_args[0][0]
     # Error should be truncated to 500 chars
     assert len(text) < 600
+
+
+def test_split_keeps_a_section_whole():
+    from app.delivery.telegram import MAX_MESSAGE_LEN, _split_message
+
+    bullets = "\n".join("• story " + "x" * 300 for _ in range(11))
+    numbers = "NUMBERS\n" + "\n".join("• figure " + "y" * 200 for _ in range(6))
+    chunks = _split_message(bullets + "\n\n" + numbers)
+    assert chunks == [bullets, numbers]
+    assert all(len(c) <= MAX_MESSAGE_LEN for c in chunks)
+
+
+def test_split_falls_back_to_a_line_break_without_a_blank_line():
+    from app.delivery.telegram import MAX_MESSAGE_LEN, _split_message
+
+    text = "\n".join("line " + "z" * 400 for _ in range(15))
+    chunks = _split_message(text)
+    assert "\n".join(chunks) == text
+    assert all(len(c) <= MAX_MESSAGE_LEN for c in chunks)

@@ -10,7 +10,7 @@ from datetime import date
 
 from pydantic import BaseModel
 
-from app.channels import load_channels
+from app.channels import EVIDENCE_LABEL, load_channels
 from app.memory.store import Delta, Store
 from app.models import Filing, InsiderBuy, Observation
 from app.sources.cot import fetch_cot
@@ -57,7 +57,8 @@ class Figure(BaseModel):
     unit: str
     period: str
     channel: str = ""
-    trust: str = ""
+    trust: str = ""     # the signal's typical delay and grade, from channels.yaml
+    evidence: str = ""  # the grade alone, printed beside the reading's real age
     background: bool = False  # may add color, never carries a conclusion
     is_new: bool = False      # printed or was revised since the last run
     date: date
@@ -100,6 +101,7 @@ def build_figure(delta: Delta, is_new: bool, release: str | None = None) -> Figu
         series_id=delta.series_id, label=label, unit=unit, period=period,
         channel=signal.channel if signal else "",
         trust=signal.trust() if signal else "",
+        evidence=EVIDENCE_LABEL[signal.evidence] if signal else "",
         background=signal_name == "cot",
         is_new=is_new, date=delta.date, value=delta.value, change=delta.change,
         pct_change=delta.pct_change, zscore=delta.zscore, release=release,
@@ -119,28 +121,41 @@ def _num(x: float, signed: bool = False) -> str:
     return format(x, ("+" if signed else "") + spec)
 
 
-def figure_line(f: Figure, link: bool = True) -> str:
+def age(day: date, today: date | None = None) -> str:
+    """How old a reading or filing really is, counted from its own date."""
+    days = ((today or date.today()) - day).days
+    if days <= 0:
+        return "today"
+    return "1 day old" if days == 1 else f"{days} days old"
+
+
+def _tag(when: str, evidence: str) -> str:
+    return f"[{when}; {evidence}]" if evidence else f"[{when}]"
+
+
+def figure_line(f: Figure, link: bool = True, today: date | None = None) -> str:
     text = f"• {f.label} ({f.series_id}): {_num(f.value)} {f.unit}"
     if f.change is not None:
         text += f", {_num(f.change, signed=True)} vs {f.period}"
     if f.zscore is not None:
         text += f", z {f.zscore:+.1f}"
-    when = f.release or f"reading of {f.date.isoformat()}"
-    text += f" [{when}; {f.trust}]" if f.trust else f" [{when}]"
+    # A release label (a market year, say) already says what period the figure covers
+    when = f.release or f"reading of {f.date.isoformat()}, {age(f.date, today)}"
+    text += " " + _tag(when, f.evidence)
     return f"{text} → {f.source_url}" if link and f.source_url else text
 
 
-def filing_lines(filings_13d: list[Filing], buys: list[InsiderBuy]) -> list[str]:
+def filing_lines(
+    filings_13d: list[Filing], buys: list[InsiderBuy], today: date | None = None
+) -> list[str]:
     """Lines for new Schedule 13D filings and insider buying, naming companies only."""
     config = load_channels()
     lines: list[str] = []
-    trust = config.signal("sc_13d")
+    signal = config.signal("sc_13d")
+    grade = EVIDENCE_LABEL[signal.evidence] if signal else ""
     for f in filings_13d[:MAX_FILINGS]:
-        lines.append(
-            f"• Schedule 13D filed on {f.filer}, {f.filed.isoformat()}"
-            + (f" [{trust.trust()}]" if trust else "")
-            + f" → {f.url}"
-        )
+        when = f"filed {f.filed.isoformat()}, {age(f.filed, today)}"
+        lines.append(f"• Schedule 13D on {f.filer} {_tag(when, grade)} → {f.url}")
     by_issuer: dict[tuple[str, str], list[InsiderBuy]] = {}
     for b in buys:
         by_issuer.setdefault((b.ticker, b.issuer), []).append(b)
@@ -148,16 +163,18 @@ def filing_lines(filings_13d: list[Filing], buys: list[InsiderBuy]) -> list[str]
         ((sum(b.dollars for b in group), key, group) for key, group in by_issuer.items()),
         key=lambda item: item[0], reverse=True,
     )
-    trust = config.signal("form_4")
+    signal = config.signal("form_4")
+    grade = EVIDENCE_LABEL[signal.evidence] if signal else ""
     for dollars, (ticker, issuer), group in totals[:MAX_INSIDER_LINES]:
         if dollars < MIN_INSIDER_DOLLARS:
             break
         insiders = len({b.insider for b in group})
         who = "1 insider" if insiders == 1 else f"{insiders} insiders"
+        latest = max(b.date for b in group)
+        when = f"latest buy {latest.isoformat()}, {age(latest, today)}"
         lines.append(
-            f"• Insider buying at {issuer} ({ticker}): {who} bought ${dollars:,.0f} on the open market"
-            + (f" [{trust.trust()}]" if trust else "")
-            + f" → {group[0].url}"
+            f"• Insider buying at {issuer} ({ticker}): {who} bought ${dollars:,.0f} "
+            f"on the open market {_tag(when, grade)} → {group[0].url}"
         )
     return lines
 

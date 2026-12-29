@@ -13,7 +13,7 @@ from app.models import Filing, InsiderBuy, Observation
 def _figure(series_id="WALCL", z=1.0, is_new=True, background=False, **kw):
     base = dict(
         series_id=series_id, label="Fed balance sheet", unit="$ millions", period="prior week",
-        trust="1 day old, hard number", date=date(2026, 12, 23), value=6758063.0, change=8384.0,
+        trust="1 day old, hard number", evidence="hard number", date=date(2026, 12, 23), value=6758063.0, change=8384.0,
         zscore=z, is_new=is_new, background=background, source_url="https://fred.stlouisfed.org/series/WALCL",
     )
     return Figure(**{**base, **kw})
@@ -37,11 +37,14 @@ def test_describe_names_every_kind_of_series():
 
 
 def test_figure_line_prints_value_change_z_and_trust():
-    line = figure_line(_figure(z=0.34))
+    line = figure_line(_figure(z=0.34), today=date(2026, 12, 29))
     assert line == (
         "• Fed balance sheet (WALCL): 6,758,063 $ millions, +8,384 vs prior week, z +0.3 "
-        "[reading of 2026-12-23; 1 day old, hard number] → https://fred.stlouisfed.org/series/WALCL"
+        "[reading of 2026-12-23, 6 days old; hard number] → https://fred.stlouisfed.org/series/WALCL"
     )
+    # A release label stands in for the date: a market year has no meaningful age
+    psd = figure_line(_figure(release="market year 2026/27, USDA estimate of 2026-12"), link=False)
+    assert psd.endswith("[market year 2026/27, USDA estimate of 2026-12; hard number]")
     assert "→" not in figure_line(_figure(), link=False)
 
 
@@ -62,11 +65,11 @@ def test_filing_lines_name_companies_and_total_insider_buys_per_issuer():
         InsiderBuy(insider="Roe Richard", shares=20000, **buy),
         InsiderBuy(insider="Small Buyer", shares=10, **{**buy, "issuer": "Tiny Co", "ticker": "TINY"}),
     ]
-    lines = filing_lines(f13d, buys)
-    assert lines[0] == "• Schedule 13D filed on Target Corp, 2026-12-28 [7 days old, tested] → https://sec/1"
+    lines = filing_lines(f13d, buys, today=date(2026, 12, 29))
+    assert lines[0] == "• Schedule 13D on Target Corp [filed 2026-12-28, 1 day old; tested] → https://sec/1"
     assert lines[1] == (
         "• Insider buying at Acme Inc (ACME): 2 insiders bought $500,000 on the open market "
-        "[2 days old, mixed evidence] → https://sec/2"
+        "[latest buy 2026-12-24, 5 days old; mixed evidence] → https://sec/2"
     )
     assert len(lines) == 2  # the $100 buy is below the floor
     assert "Doe" not in "".join(lines)
@@ -143,3 +146,10 @@ async def test_brief_goes_out_on_numbers_alone():
     text = send.call_args[0][0]
     assert "NUMBERS\n• Fed balance sheet (WALCL)" in text and "PAPERWORK\n• filing" in text
     assert out["final_brief"] == text
+
+
+def test_age_counts_from_the_readings_own_date():
+    today = date(2026, 12, 29)
+    assert fig.age(date(2026, 12, 29), today) == "today"
+    assert fig.age(date(2026, 12, 28), today) == "1 day old"
+    assert fig.age(date(2026, 11, 1), today) == "58 days old"
