@@ -1,15 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import operator
-import re
 from datetime import datetime, timezone
 from typing import Annotated, TypedDict
 
 from langchain_anthropic import ChatAnthropic
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage
 
 from app.agent.prompts import (
     COMPLETENESS_PROMPT,
@@ -20,12 +18,21 @@ from app.agent.prompts import (
 from app.config import settings
 from app.delivery.telegram import send_brief, send_failure_alert
 from app.memory.pinecone import BriefMemory
-from app.models import BriefOutput, Story, StoryBullet, TOPIC_WEIGHTS
+from app.models import (
+    BriefOutput,
+    Completeness,
+    ScoreBatch,
+    Story,
+    StoryBullet,
+    StorySummary,
+)
 from app.sources.gdelt import fetch_gdelt
 from app.sources.newsapi import fetch_newsapi
 from app.sources.rss import fetch_rss
 
 logger = logging.getLogger(__name__)
+
+SCORE_BATCH = 20  # stories per scoring call
 
 
 class BriefingState(TypedDict):
@@ -57,39 +64,22 @@ def _get_text(content) -> str:
     return str(content)
 
 
-def _extract_json(text) -> dict:
-    """Extract JSON from LLM response, handling markdown fences and preamble."""
-    # Handle non-string content (list of content blocks)
-    text = _get_text(text).strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-
-    # Try extracting from markdown code fences
-    match = re.search(r"```(?:json)?\s*\n?(.*?)\n?```", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(1).strip())
-        except json.JSONDecodeError:
-            pass
-
-    # Try finding first { ... } block
-    match = re.search(r"\{.*\}", text, re.DOTALL)
-    if match:
-        try:
-            return json.loads(match.group(0))
-        except json.JSONDecodeError:
-            pass
-
-    raise ValueError(f"Could not extract JSON from: {text[:200]}")
+async def _ask(llm, schema, prompt: str):
+    """Call the model and return a validated instance of schema. Raises if there is none."""
+    result = await llm.with_structured_output(schema, method="json_schema").ainvoke(
+        [HumanMessage(content=prompt)]
+    )
+    if not isinstance(result, schema):
+        raise ValueError(f"No {schema.__name__} in the model's reply")
+    return result
 
 
 def _get_haiku() -> ChatAnthropic:
     return ChatAnthropic(
         model=settings.scoring_model,
         api_key=settings.anthropic_api_key,
-        max_tokens=1024,
+        max_tokens=16000,  # thinking counts toward this cap
+        effort="low",
     )
 
 
@@ -97,7 +87,8 @@ def _get_sonnet() -> ChatAnthropic:
     return ChatAnthropic(
         model=settings.synthesis_model,
         api_key=settings.anthropic_api_key,
-        max_tokens=1024,
+        max_tokens=16000,
+        effort="medium",
     )
 
 
@@ -159,26 +150,31 @@ async def score_filter_node(state: BriefingState) -> dict:
         return {"filtered_stories": []}
 
     llm = _get_haiku()
-    scored: list[Story] = []
 
-    for story in stories:
+    async def score_batch(batch: list[Story]) -> list[Story]:
+        listing = "\n\n".join(
+            f"id: {i}\ntitle: {s.title}\ndescription: {s.description}"
+            for i, s in enumerate(batch)
+        )
         try:
-            prompt = SCORE_PROMPT.format(
-                title=story.title, description=story.description
-            )
-            response = await llm.ainvoke(
-                [SystemMessage(content="Return only valid JSON."), HumanMessage(content=prompt)]
-            )
-            data = _extract_json(response.content)
-            story.topic_scores = data.get("topic_scores", {})
-            story.relevance_score = float(data.get("relevance_score", 0.0))
-
-            if story.relevance_score >= settings.relevance_threshold:
-                scored.append(story)
+            result = await _ask(llm, ScoreBatch, SCORE_PROMPT.format(stories=listing))
         except Exception as e:
-            raw = getattr(response, 'content', None) if 'response' in dir() else None
-            logger.error("Scoring failed for '%s': %s | raw content type=%s preview=%s",
-                         story.title, e, type(raw).__name__, repr(raw)[:200] if raw else "N/A")
+            logger.error("Scoring failed for a batch of %d: %s", len(batch), e)
+            return []
+        by_id = {r.id: r for r in result.scores}
+        kept = []
+        for i, story in enumerate(batch):
+            if i not in by_id:
+                logger.warning("No score returned for '%s'", story.title)
+                continue
+            story.topic_scores = by_id[i].topic_scores.model_dump()
+            story.relevance_score = by_id[i].relevance_score
+            if story.relevance_score >= settings.relevance_threshold:
+                kept.append(story)
+        return kept
+
+    batches = [stories[i : i + SCORE_BATCH] for i in range(0, len(stories), SCORE_BATCH)]
+    scored = [s for kept in await asyncio.gather(*map(score_batch, batches)) for s in kept]
 
     # Sort by relevance descending
     scored.sort(key=lambda s: s.relevance_score, reverse=True)
@@ -218,11 +214,7 @@ async def completeness_check_node(state: BriefingState) -> dict:
             f"- {s.title} (topics: {s.topic_scores})" for s in stories
         )
         prompt = COMPLETENESS_PROMPT.format(stories=stories_desc)
-        response = await llm.ainvoke(
-            [SystemMessage(content="Return only valid JSON."), HumanMessage(content=prompt)]
-        )
-        data = json.loads(response.content)
-        queries = data.get("suggested_queries", [])
+        queries = (await _ask(llm, Completeness, prompt)).suggested_queries
     except Exception as e:
         logger.error("Completeness LLM call failed: %s", e)
         queries = list(high_topics - covered)
@@ -246,43 +238,24 @@ async def summarize_node(state: BriefingState) -> dict:
     stories = stories[: settings.max_brief_bullets]  # Cap at max bullets
 
     llm = _get_haiku()
-    summaries: list[StoryBullet] = []
 
-    for story in stories:
+    async def summarize(story: Story) -> StoryBullet:
+        topic = max(story.topic_scores, key=story.topic_scores.get, default="")
         try:
-            prompt = SUMMARIZE_PROMPT.format(
-                title=story.title,
-                description=story.description,
-                url=story.url,
+            data = await _ask(
+                llm,
+                StorySummary,
+                SUMMARIZE_PROMPT.format(
+                    title=story.title, description=story.description, url=story.url
+                ),
             )
-            response = await llm.ainvoke(
-                [SystemMessage(content="Return only valid JSON."), HumanMessage(content=prompt)]
-            )
-            data = _extract_json(response.content)
-            # Find the primary topic for this story
-            primary_topic = max(
-                story.topic_scores, key=story.topic_scores.get, default=""
-            ) if story.topic_scores else ""
-
-            summaries.append(
-                StoryBullet(
-                    headline=data.get("headline", story.title),
-                    context=data.get("context", ""),
-                    url=story.url,
-                    topic=primary_topic,
-                )
-            )
+            headline, context = data.headline, data.context
         except Exception as e:
             logger.error("Summarize failed for '%s': %s", story.title, e)
-            # Fallback: use raw title
-            summaries.append(
-                StoryBullet(
-                    headline=story.title,
-                    context=story.description[:100],
-                    url=story.url,
-                )
-            )
+            headline, context = story.title, story.description[:100]
+        return StoryBullet(headline=headline, context=context, url=story.url, topic=topic)
 
+    summaries = list(await asyncio.gather(*map(summarize, stories)))
     return {"summaries": summaries}
 
 
@@ -300,7 +273,10 @@ async def synthesize_node(state: BriefingState) -> dict:
 
     try:
         response = await llm.ainvoke([HumanMessage(content=prompt)])
-        return {"synthesis": response.content}
+        text = _get_text(response.content).strip()
+        if not text:
+            raise ValueError("empty reply")
+        return {"synthesis": text}
     except Exception as e:
         logger.error("Synthesis failed: %s", e)
         return {

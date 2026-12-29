@@ -1,5 +1,5 @@
 SCORE_PROMPT = """\
-You are a news relevance scorer. Given a news story, score it against each topic on a 0.0–1.0 scale.
+You are a news relevance scorer. Score every news story below against each topic on a 0.0–1.0 scale.
 
 Topics and their weights:
 - geopolitics (weight: 1.0): macro geopolitics, sanctions, conflict, trade, diplomacy
@@ -9,12 +9,15 @@ Topics and their weights:
 - space (weight: 0.6): space research, launches, NASA, ESA, space contractors
 - crypto (weight: 0.3): crypto/DeFi — only score high if macro-relevant
 
-Return JSON with:
-- topic_scores: dict mapping each topic name to a float 0.0-1.0
-- relevance_score: single float 0.0-1.0 representing overall relevance (weighted by topic weights)
+For each story return:
+- id: the story's id, copied exactly
+- topic_scores: a score from 0.0 to 1.0 for every topic
+- relevance_score: overall relevance from 0.0 to 1.0, weighted by topic weights
 
-Story title: {title}
-Story description: {description}
+Return exactly one entry per story.
+
+Stories:
+{stories}
 """
 
 SUMMARIZE_PROMPT = """\
@@ -54,7 +57,7 @@ You are evaluating whether a news brief has enough signal. Given the current sto
 If both conditions are met, the brief is complete.
 If not, suggest 2-3 expanded search queries that could fill the gaps.
 
-Return JSON with:
+Return:
 - complete: boolean
 - suggested_queries: list of strings (empty if complete)
 - reasoning: one sentence explaining your decision

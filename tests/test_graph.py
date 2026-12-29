@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from app.agent.graph import briefing_graph
-from app.models import Story, StoryBullet
+from app.models import TOPIC_WEIGHTS, Completeness, ScoreBatch, Story, StorySummary
 
 
 def _make_story(title="Test", url="https://example.com", topic_scores=None):
@@ -18,6 +17,25 @@ def _make_story(title="Test", url="https://example.com", topic_scores=None):
         s.topic_scores = topic_scores
         s.relevance_score = max(topic_scores.values())
     return s
+
+
+def _scores(stories):
+    return ScoreBatch(
+        scores=[
+            {
+                "id": i,
+                "topic_scores": dict.fromkeys(TOPIC_WEIGHTS, 0.0) | s.topic_scores,
+                "relevance_score": max(s.topic_scores.values()),
+            }
+            for i, s in enumerate(stories)
+        ]
+    )
+
+
+def _structured_llm(*replies):
+    llm = MagicMock()
+    llm.with_structured_output.return_value.ainvoke = AsyncMock(side_effect=replies)
+    return llm
 
 
 def _initial_state():
@@ -56,21 +74,12 @@ async def test_full_pipeline_smoke():
         _make_story("RISC-V Update", "https://c.com", {"embedded": 0.8}),
     ]
 
-    # Mock all external dependencies
-    mock_haiku = AsyncMock()
+    # One scoring call for the batch, then one summary per story
+    mock_haiku = _structured_llm(
+        _scores(stories),
+        *[StorySummary(headline=s.title, context=f"About {s.title}") for s in stories],
+    )
     mock_sonnet = AsyncMock()
-
-    # Score responses
-    score_responses = [
-        MagicMock(content=json.dumps({"topic_scores": s.topic_scores, "relevance_score": s.relevance_score}))
-        for s in stories
-    ]
-    # Summarize responses
-    summarize_responses = [
-        MagicMock(content=json.dumps({"headline": s.title, "context": f"About {s.title}"}))
-        for s in stories
-    ]
-    mock_haiku.ainvoke = AsyncMock(side_effect=score_responses + summarize_responses)
     mock_sonnet.ainvoke = AsyncMock(
         return_value=MagicMock(content="Big moves in geopolitics and AI today.")
     )
@@ -120,25 +129,14 @@ async def test_pipeline_completeness_retry():
             return [first_story]
         return retry_stories
 
-    mock_haiku = AsyncMock()
-
-    # First call: score the lone story low
-    # Then completeness generates queries
-    # Then: score retry stories high
-    # Then: summarize
-    score_first = MagicMock(content=json.dumps({"topic_scores": {"ai_ml": 0.5}, "relevance_score": 0.5}))
-    completeness_resp = MagicMock(content=json.dumps({"suggested_queries": ["geopolitics", "embedded systems"]}))
-    score_retry = [
-        MagicMock(content=json.dumps({"topic_scores": s.topic_scores, "relevance_score": max(s.topic_scores.values())}))
-        for s in retry_stories
-    ]
-    summarize_resps = [
-        MagicMock(content=json.dumps({"headline": s.title, "context": "ctx"}))
-        for s in retry_stories
-    ]
-
-    mock_haiku.ainvoke = AsyncMock(
-        side_effect=[score_first, completeness_resp] + score_retry + summarize_resps
+    # Score the lone story, suggest queries, score the retry batch, then summarize
+    mock_haiku = _structured_llm(
+        _scores([_make_story(topic_scores={"ai_ml": 0.5})]),
+        Completeness(
+            complete=False, suggested_queries=["geopolitics", "embedded systems"], reasoning="thin"
+        ),
+        _scores(retry_stories),
+        *[StorySummary(headline=s.title, context="ctx") for s in retry_stories],
     )
 
     mock_sonnet = AsyncMock()

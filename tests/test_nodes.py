@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,7 +16,15 @@ from app.agent.nodes import (
     summarize_node,
     synthesize_node,
 )
-from app.models import BriefOutput, Story, StoryBullet
+from app.models import (
+    TOPIC_WEIGHTS,
+    BriefOutput,
+    ScoreBatch,
+    Story,
+    StoryBullet,
+    StorySummary,
+    TopicScores,
+)
 
 
 def _make_story(title: str = "Test Story", url: str = "https://example.com") -> Story:
@@ -27,6 +34,22 @@ def _make_story(title: str = "Test Story", url: str = "https://example.com") -> 
         source="test",
         published_at=datetime.now(timezone.utc),
         description=f"Description for {title}",
+    )
+
+
+def _structured_llm(*replies):
+    """A stand-in model whose structured calls give these replies in order."""
+    llm = MagicMock()
+    llm.with_structured_output.return_value.ainvoke = AsyncMock(side_effect=replies)
+    return llm
+
+
+def _scores(*values: float) -> ScoreBatch:
+    return ScoreBatch(
+        scores=[
+            {"id": i, "topic_scores": {t: v for t in TOPIC_WEIGHTS}, "relevance_score": v}
+            for i, v in enumerate(values)
+        ]
     )
 
 
@@ -114,20 +137,31 @@ async def test_memory_filter_passes_all_on_error():
 async def test_score_filter_ranks_correctly():
     stories = [_make_story("Low"), _make_story("High")]
 
-    mock_llm = AsyncMock()
-    mock_llm.ainvoke = AsyncMock(
-        side_effect=[
-            MagicMock(content=json.dumps({"topic_scores": {"ai_ml": 0.2}, "relevance_score": 0.2})),
-            MagicMock(content=json.dumps({"topic_scores": {"ai_ml": 0.9}, "relevance_score": 0.9})),
-        ]
-    )
+    mock_llm = _structured_llm(_scores(0.2, 0.9))
 
     with patch("app.agent.nodes._get_haiku", return_value=mock_llm):
         result = await score_filter_node(_make_state(filtered_stories=stories))
 
     # Only the high-scoring story should pass the threshold
     assert len(result["filtered_stories"]) == 1
+    assert result["filtered_stories"][0].title == "High"
     assert result["filtered_stories"][0].relevance_score == 0.9
+
+
+@pytest.mark.asyncio
+async def test_score_filter_batches_and_survives_a_failed_batch():
+    stories = [_make_story(f"S{i}", f"https://example.com/{i}") for i in range(45)]
+    llm = _structured_llm(_scores(*[0.9] * 20), RuntimeError("boom"), _scores(*[0.9] * 4))
+
+    with patch("app.agent.nodes._get_haiku", return_value=llm):
+        result = await score_filter_node(_make_state(filtered_stories=stories))
+
+    # 20 from the first batch, none from the second, 4 of 5 from the third
+    assert len(result["filtered_stories"]) == 24
+
+
+def test_topic_scores_match_weights():
+    assert set(TopicScores.model_fields) == set(TOPIC_WEIGHTS)
 
 
 # --- Completeness check ---
@@ -186,11 +220,8 @@ async def test_summarize_node():
     story = _make_story("Big AI News")
     story.topic_scores = {"ai_ml": 0.9}
 
-    mock_llm = AsyncMock()
-    mock_llm.ainvoke = AsyncMock(
-        return_value=MagicMock(
-            content=json.dumps({"headline": "AI Breakthrough", "context": "Major advance in LLMs"})
-        )
+    mock_llm = _structured_llm(
+        StorySummary(headline="AI Breakthrough", context="Major advance in LLMs")
     )
 
     with patch("app.agent.nodes._get_haiku", return_value=mock_llm):
@@ -209,13 +240,18 @@ async def test_synthesize_node():
 
     mock_llm = AsyncMock()
     mock_llm.ainvoke = AsyncMock(
-        return_value=MagicMock(content="AI is advancing rapidly today.")
+        return_value=MagicMock(
+            content=[
+                {"type": "thinking", "thinking": "", "signature": "x"},
+                {"type": "text", "text": "AI is advancing rapidly today."},
+            ]
+        )
     )
 
     with patch("app.agent.nodes._get_sonnet", return_value=mock_llm):
         result = await synthesize_node(_make_state(summaries=[bullet]))
 
-    assert "AI" in result["synthesis"]
+    assert result["synthesis"] == "AI is advancing rapidly today."
 
 
 # --- Store & deliver node ---

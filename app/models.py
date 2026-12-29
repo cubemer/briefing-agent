@@ -16,6 +16,38 @@ TOPIC_WEIGHTS: dict[str, float] = {
 }
 
 
+class TopicScores(BaseModel):
+    """One field per key of TOPIC_WEIGHTS: open-ended dicts come back empty from structured output."""
+
+    geopolitics: float
+    ai_ml: float
+    embedded: float
+    graphics: float
+    space: float
+    crypto: float
+
+
+class ScoredStory(BaseModel):
+    id: int
+    topic_scores: TopicScores
+    relevance_score: float
+
+
+class ScoreBatch(BaseModel):
+    scores: list[ScoredStory]
+
+
+class StorySummary(BaseModel):
+    headline: str
+    context: str
+
+
+class Completeness(BaseModel):
+    complete: bool
+    suggested_queries: list[str]
+    reasoning: str
+
+
 class Story(BaseModel):
     url: str
     title: str

@@ -1,6 +1,6 @@
-langgraph>=0.3,<0.4
-langchain-anthropic>=0.3,<0.4
-langchain-core>=0.3,<0.4
+langgraph>=1.0,<2.0
+langchain-anthropic>=1.9,<2.0
+langchain-core>=1.9.4,<2.0
 fastapi>=0.115,<1.0
 uvicorn[standard]>=0.34,<1.0
 pinecone>=6.0,<7.0
