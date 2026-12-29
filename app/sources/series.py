@@ -10,6 +10,7 @@ from datetime import date, timedelta
 import httpx
 
 from app.channels import load_channels
+from app.config import settings
 from app.models import Observation
 
 logger = logging.getLogger(__name__)
@@ -17,8 +18,15 @@ logger = logging.getLogger(__name__)
 FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 FRED_CONCURRENCY = 4  # FRED stalls on bursts; 15 at once all timed out in the live check
 
+EIA_SERIES_URL = "https://api.eia.gov/v2/seriesid/{}"
+# signal name in channels.yaml -> EIA series ID
+EIA_SERIES = {
+    "WCESTUS1": "PET.WCESTUS1.W",  # US crude stocks excluding SPR, thousand barrels, weekly
+    "natgas_storage": "NG.NW2_EPG0_SWO_R48_BCF.W",  # Lower 48 working gas, Bcf, weekly
+}
+
 # Upper-case signal names are series IDs. These ones are not published on FRED.
-NOT_ON_FRED = {"WCESTUS1"}  # EIA weekly crude stocks, needs EIA_API_KEY
+NOT_ON_FRED = {"WCESTUS1"}
 
 
 def fred_series_ids() -> list[str]:
@@ -81,3 +89,51 @@ async def fetch_fred(
 
         results = await asyncio.gather(*map(one, ids))
     return {series_id: obs for series_id, obs in results if obs}
+
+
+def parse_eia(name: str, payload: dict) -> list[Observation]:
+    """EIA replies newest first; return oldest first with each prior linked."""
+    rows: list[tuple[date, float]] = []
+    for row in payload.get("response", {}).get("data", []):
+        try:
+            rows.append((date.fromisoformat(row["period"]), float(row["value"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    rows.sort()
+    return [
+        Observation(
+            series_id=name,
+            date=day,
+            value=value,
+            prior=rows[i - 1][1] if i else None,
+            source_url=f"https://www.eia.gov/opendata/browser/?seriesid={EIA_SERIES[name]}",
+        )
+        for i, (day, value) in enumerate(rows)
+    ]
+
+
+async def fetch_eia(
+    names: list[str] | None = None, weeks: int = 60, api_key: str | None = None
+) -> dict[str, list[Observation]]:
+    """Weekly EIA series, oldest first. Returns nothing without a key."""
+    key = api_key if api_key is not None else settings.eia_api_key
+    if not key:
+        logger.warning("EIA_API_KEY is not set; skipping EIA series")
+        return {}
+    out: dict[str, list[Observation]] = {}
+    async with httpx.AsyncClient(timeout=30) as client:
+        for name in names if names is not None else list(EIA_SERIES):
+            try:
+                r = await client.get(
+                    EIA_SERIES_URL.format(EIA_SERIES[name]),
+                    params={"api_key": key, "length": weeks},
+                )
+                r.raise_for_status()
+                obs = parse_eia(name, r.json())
+            except Exception as e:
+                # The request URL carries the key, so log the error type only
+                logger.error("EIA fetch failed for %s: %s", name, type(e).__name__)
+                continue
+            if obs:
+                out[name] = obs
+    return out

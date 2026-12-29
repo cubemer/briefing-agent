@@ -47,3 +47,39 @@ async def test_fetch_leaves_out_a_series_that_fails():
 
     assert list(result) == ["T10Y2Y"]
     assert result["T10Y2Y"][-1].value == 0.38
+
+
+def test_parse_eia_sorts_oldest_first():
+    from app.sources.series import parse_eia
+
+    payload = {"response": {"data": [
+        {"period": "2026-12-18", "value": 423309},
+        {"period": "2026-12-11", "value": 422481},
+        {"period": "2026-12-04", "value": None},
+    ]}}
+    obs = parse_eia("WCESTUS1", payload)
+    assert [o.value for o in obs] == [422481, 423309]
+    assert obs[-1].change == 828
+    assert parse_eia("WCESTUS1", {}) == []
+
+
+@pytest.mark.asyncio
+async def test_eia_without_a_key_makes_no_request():
+    from app.sources.series import fetch_eia
+
+    assert await fetch_eia(api_key="") == {}
+
+
+def test_parse_cot_net_speculator_position():
+    from app.sources.cot import parse_cot
+
+    rows = [
+        {"report_date_as_yyyy_mm_dd": "2026-12-21T00:00:00.000",
+         "noncomm_positions_long_all": "215509", "noncomm_positions_short_all": "72840"},
+        {"report_date_as_yyyy_mm_dd": "2026-12-14T00:00:00.000",
+         "noncomm_positions_long_all": "200000", "noncomm_positions_short_all": "80000"},
+        {"report_date_as_yyyy_mm_dd": "bad"},
+    ]
+    obs = parse_cot("SOYBEANS", rows)
+    assert obs[-1].series_id == "COT:SOYBEANS:spec_net"
+    assert obs[-1].value == 142669 and obs[-1].prior == 120000

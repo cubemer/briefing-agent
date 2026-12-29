@@ -70,6 +70,35 @@ class Observation(BaseModel):
         return (self.value - self.prior) / abs(self.prior) * 100
 
 
+class Filing(BaseModel):
+    """One SEC filing from EDGAR's current-filings feed."""
+
+    accession: str
+    form: str
+    filer: str
+    cik: str
+    filed: Date
+    url: str
+
+
+class InsiderBuy(BaseModel):
+    """An open-market purchase reported on Form 4, not made under a 10b5-1 plan."""
+
+    accession: str
+    issuer: str
+    ticker: str
+    insider: str
+    role: str
+    date: Date
+    shares: float
+    price: float
+    url: str
+
+    @property
+    def dollars(self) -> float:
+        return self.shares * self.price
+
+
 class Story(BaseModel):
     url: str
     title: str

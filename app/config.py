@@ -9,6 +9,9 @@ class Settings(BaseSettings):
     newsapi_key: str = ""
     pinecone_api_key: str = ""
     pinecone_env: str = ""
+    eia_api_key: str = ""
+    # SEC asks automated clients to identify themselves; sent in the User-Agent
+    sec_contact_email: str = ""
 
     # Telegram
     telegram_bot_token: str = ""
@@ -18,6 +21,9 @@ class Settings(BaseSettings):
     pinecone_index_name: str = "morning-brief"
     similarity_threshold: float = 0.85
     memory_ttl_days: int = 7
+
+    # Local history (SQLite file and saved filings); the VPS holds the permanent copy
+    data_dir: str = "data"
 
     # Pipeline
     max_retries: int = 2
