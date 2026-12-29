@@ -126,6 +126,8 @@ class BriefOutput(BaseModel):
     date: str
     synthesis: str
     bullets: list[StoryBullet]
+    figures: list[str] = []  # lines already formatted in Python from stored numbers
+    filings: list[str] = []
 
     def format(self) -> str:
         lines = [
@@ -138,4 +140,9 @@ class BriefOutput(BaseModel):
         ]
         for b in self.bullets:
             lines.append(f"• {b.headline} — {b.context} → {b.url}")
+        for title, section in (("NUMBERS", self.figures), ("PAPERWORK", self.filings)):
+            if section:
+                if lines[-1] != "":
+                    lines.append("")
+                lines += [title, *section]
         return "\n".join(lines)

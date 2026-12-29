@@ -9,6 +9,7 @@ from typing import Annotated, TypedDict
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
 
+from app.agent.figures import collect_figures, figure_line, pick_figures
 from app.agent.prompts import (
     COMPLETENESS_PROMPT,
     SCORE_PROMPT,
@@ -45,6 +46,9 @@ class BriefingState(TypedDict):
     expanded_queries: list[str]
     errors: Annotated[list[str], operator.add]
     route: str
+    figures: list  # app.agent.figures.Figure, computed in Python from stored numbers
+    filing_lines: list[str]
+    deltas_done: bool
 
 
 def _get_text(content) -> str:
@@ -122,6 +126,27 @@ async def ingest_node(state: BriefingState) -> dict:
 
     logger.info("Ingested %d unique stories (%d total raw)", len(unique), len(all_stories))
     return {"stories": unique}
+
+
+async def compute_deltas_node(state: BriefingState) -> dict:
+    """Fetch numbers and filings, store them, and compute what changed. Runs once per brief."""
+    if state.get("deltas_done"):
+        return {}  # the completeness loop came back round; the numbers have not changed
+    try:
+        collected = await collect_figures()
+    except Exception as e:
+        logger.error("Numbers and filings failed: %s", e)
+        return {"deltas_done": True, "errors": [f"Numbers error: {type(e).__name__}"]}
+    logger.info(
+        "Numbers: %d series, %d new readings; %d filing lines",
+        len(collected.figures), sum(f.is_new for f in collected.figures), len(collected.filing_lines),
+    )
+    return {
+        "figures": collected.figures,
+        "filing_lines": collected.filing_lines,
+        "deltas_done": True,
+        "errors": collected.errors,
+    }
 
 
 async def memory_filter_node(state: BriefingState) -> dict:
@@ -262,14 +287,26 @@ async def summarize_node(state: BriefingState) -> dict:
 async def synthesize_node(state: BriefingState) -> dict:
     """Node 6: Generate TL;DR synthesis."""
     summaries = state.get("summaries", [])
-    if not summaries:
+    figures = state.get("figures") or []
+    filing_lines = state.get("filing_lines") or []
+    shown = pick_figures(figures)
+    if not summaries and not shown and not filing_lines:
         return {"synthesis": "No significant stories today."}
 
     llm = _get_sonnet()
     bullets_text = "\n".join(
         f"• {b.headline} — {b.context}" for b in summaries
     )
-    prompt = SYNTHESIZE_PROMPT.format(bullets=bullets_text)
+    background = [f for f in figures if f.background and f.is_new]
+    figures_text = "\n".join(
+        [figure_line(f, link=False) for f in shown]
+        + [figure_line(f, link=False) + " [background only]" for f in background]
+    )
+    prompt = SYNTHESIZE_PROMPT.format(
+        bullets=bullets_text or "(none)",
+        figures=figures_text or "(none)",
+        filings="\n".join(filing_lines) or "(none)",
+    )
 
     try:
         response = await llm.ainvoke([HumanMessage(content=prompt)])
@@ -290,9 +327,11 @@ async def store_deliver_node(state: BriefingState) -> dict:
     summaries = state.get("summaries", [])
     synthesis = state.get("synthesis", "")
     errors = state.get("errors", [])
+    figure_lines = [figure_line(f) for f in pick_figures(state.get("figures") or [])]
+    filing_lines = state.get("filing_lines") or []
 
-    # If no summaries and we have errors, send failure alert
-    if not summaries:
+    # Nothing at all to say: send the failure alert
+    if not summaries and not figure_lines and not filing_lines:
         error_msg = "; ".join(errors) if errors else "No stories passed filters"
         await send_failure_alert(
             error_msg, settings.telegram_bot_token, settings.telegram_chat_id
@@ -301,7 +340,10 @@ async def store_deliver_node(state: BriefingState) -> dict:
 
     # Format the brief
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    brief = BriefOutput(date=today, synthesis=synthesis, bullets=summaries)
+    brief = BriefOutput(
+        date=today, synthesis=synthesis, bullets=summaries,
+        figures=figure_lines, filings=filing_lines,
+    )
     formatted = brief.format()
 
     # Store in Pinecone

@@ -58,10 +58,10 @@ def test_graph_compiles():
 
 
 def test_graph_has_all_nodes():
-    """Graph should have all 7 pipeline nodes."""
+    """Graph should have all 8 pipeline nodes."""
     graph = briefing_graph.get_graph()
     node_names = {node.name for node in graph.nodes.values() if node.name not in ("__start__", "__end__")}
-    expected = {"ingest", "memory_filter", "score_filter", "completeness_check", "summarize", "synthesize", "store_deliver"}
+    expected = {"ingest", "compute_deltas", "memory_filter", "score_filter", "completeness_check", "summarize", "synthesize", "store_deliver"}
     assert expected == node_names
 
 

@@ -30,7 +30,7 @@ class Signal(BaseModel):
 
     def trust(self) -> str:
         """The label the brief prints when it leans on this signal."""
-        age = "same day" if self.delay_days == 0 else f"{self.delay_days} days old"
+        age = "same day" if self.delay_days == 0 else f"{self.delay_days} day{'' if self.delay_days == 1 else 's'} old"
         return f"{age}, {EVIDENCE_LABEL[self.evidence]}"
 
 

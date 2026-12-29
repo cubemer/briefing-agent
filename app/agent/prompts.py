@@ -43,9 +43,18 @@ Rules:
 - Be direct — no "today's brief covers..." meta-talk
 - Connect dots across stories if there's a meaningful thread
 - No fluff
+- State a number only if it appears below, copied exactly. Never calculate, round or estimate a new one
+- Lines marked "background only" may add color but must not carry a conclusion on their own
+- No buy or sell calls
 
 Today's stories:
 {bullets}
+
+Today's numbers (computed from published data):
+{figures}
+
+New filings:
+{filings}
 """
 
 COMPLETENESS_PROMPT = """\

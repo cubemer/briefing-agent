@@ -31,6 +31,7 @@ FORM_D = "D"
 _TITLE = re.compile(r"^(?P<form>.+?) - (?P<filer>.+) \((?P<cik>\d+)\) \((?P<role>[^)]+)\)$")
 _FILED = re.compile(r"Filed:</b>\s*(\d{4}-\d{2}-\d{2})")
 _ACCESSION = re.compile(r"accession-number=([\d-]+)")
+_COMPANY_ROLES = {"Subject", "Issuer"}
 
 
 def _headers(contact: str | None = None) -> dict[str, str] | None:
@@ -39,9 +40,13 @@ def _headers(contact: str | None = None) -> dict[str, str] | None:
 
 
 def parse_current(atom: str, form: str) -> list[Filing]:
-    """Entries whose form type is exactly `form`. One filing can appear once per party; keep the first."""
-    seen: set[str] = set()
-    filings: list[Filing] = []
+    """Entries whose form type is exactly `form`, one per filing.
+
+    A filing is listed once per party. The company it concerns (Subject or Issuer)
+    is the one kept, so the brief names companies rather than individuals. A filing
+    listed only under the party who filed it is left out.
+    """
+    by_accession: dict[str, tuple[str, Filing]] = {}
     for entry in ET.fromstring(atom).iter(f"{ATOM}entry"):
         category = entry.find(f"{ATOM}category")
         if category is None or category.get("term") != form:
@@ -52,10 +57,12 @@ def parse_current(atom: str, form: str) -> list[Filing]:
         link = entry.find(f"{ATOM}link")
         if not (title and accession and filed and link is not None):
             continue
-        if accession.group(1) in seen:
+        role = title.group("role")
+        held = by_accession.get(accession.group(1))
+        if held and (held[0] in _COMPANY_ROLES or role not in _COMPANY_ROLES):
             continue
-        seen.add(accession.group(1))
-        filings.append(
+        by_accession[accession.group(1)] = (
+            role,
             Filing(
                 accession=accession.group(1),
                 form=form,
@@ -63,9 +70,9 @@ def parse_current(atom: str, form: str) -> list[Filing]:
                 cik=title.group("cik"),
                 filed=date.fromisoformat(filed.group(1)),
                 url=link.get("href", ""),
-            )
+            ),
         )
-    return filings
+    return [f for role, f in by_accession.values() if role != "Filed by"]
 
 
 async def fetch_current(

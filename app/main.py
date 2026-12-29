@@ -56,6 +56,9 @@ async def _run_pipeline():
         "expanded_queries": [],
         "errors": [],
         "route": "",
+        "figures": [],
+        "filing_lines": [],
+        "deltas_done": False,
     }
 
     try:

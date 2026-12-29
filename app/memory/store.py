@@ -93,6 +93,15 @@ class Store:
         ).fetchall()
         return [(date.fromisoformat(d), v) for d, v in rows]
 
+    def latest(self) -> dict[str, tuple[str, float]]:
+        """Each series' newest (date, value). Compare before and after a run to see what printed."""
+        rows = self._db.execute(
+            """SELECT o.series_id, o.date, o.value FROM observations o
+               JOIN (SELECT series_id, MAX(date) AS d FROM observations GROUP BY series_id) m
+               ON o.series_id = m.series_id AND o.date = m.d"""
+        ).fetchall()
+        return {sid: (day, value) for sid, day, value in rows}
+
     def series_ids(self) -> list[str]:
         return [r[0] for r in self._db.execute("SELECT DISTINCT series_id FROM observations ORDER BY 1")]
 

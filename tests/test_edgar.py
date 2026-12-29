@@ -36,7 +36,16 @@ def test_parse_current_dedupes_filing_listed_per_party():
         _entry("4 - Acme Inc (0000000010) (Issuer)", "0000000009-26-000007", "4"),
     )
     filings = parse_current(feed, "4")
-    assert len(filings) == 1 and filings[0].filer == "Doe Jane"
+    assert len(filings) == 1 and filings[0].filer == "Acme Inc"
+
+
+def test_parse_current_names_the_company_and_drops_filer_only_listings():
+    feed = _feed(
+        _entry("SCHEDULE 13D - Smith John (0000000011) (Filed by)", "0000000011-26-000001", "SCHEDULE 13D"),
+        _entry("SCHEDULE 13D - Target Corp (0000000012) (Subject)", "0000000011-26-000001", "SCHEDULE 13D"),
+        _entry("SCHEDULE 13D - Roe Richard (0000000013) (Filed by)", "0000000013-26-000001", "SCHEDULE 13D"),
+    )
+    assert [f.filer for f in parse_current(feed, "SCHEDULE 13D")] == ["Target Corp"]
 
 
 def _form4(code="P", plan="0", price="12.50"):
