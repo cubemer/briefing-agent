@@ -27,36 +27,44 @@ FRED_SERIES = [
 SOURCES: dict[str, tuple[str, str, str]] = {
     **{f"fred:{s}": ("series", FRED.format(s), s) for s in FRED_SERIES},
     # food
-    "wasde": ("food", "https://www.usda.gov/oce/commodity/wasde", "WASDE"),
+    # usda.gov refuses automated clients; USDA's own release library has an API.
+    "wasde": ("food", "https://esmis.nal.usda.gov/api/v1/release/findByIdentifier/wasde", "release_datetime"),
     "ffpi": ("food", "https://www.fao.org/worldfoodsituation/foodpricesindex/en/", "Food Price Index"),
     "blm_land_sales": ("food", FEDREG.format("land-management-bureau") + "&conditions[term]=sale", "results"),
-    # energy
-    "momr": ("energy", "https://www.opec.org/monthly-oil-market-report.html", "Monthly Oil Market Report"),
+    # energy: OPEC's report (momr) is dropped, opec.org refuses automated clients.
     # money
     "fed_press": ("money", "https://www.federalreserve.gov/feeds/press_all.xml", "<item"),
     "fed_speeches": ("money", "https://www.federalreserve.gov/feeds/speeches.xml", "<item"),
     "ecb_press": ("money", "https://www.ecb.europa.eu/rss/press.html", "<item"),
-    "boe_news": ("money", "https://www.bankofengland.co.uk/rss/news", "<item"),
+    # Bank of England feeds are dropped (HTTP 403); its speeches arrive via BIS.
     "boj_news": ("money", "https://www.boj.or.jp/en/rss/whatsnew.xml", "<item"),
     "bis_speeches": ("money", "https://www.bis.org/doclist/cbspeeches.rss", "<item"),
     "auctions": ("money", "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/accounting/od/auctions_query?page[size]=1&sort=-auction_date", "auction_date"),
     "cbdc_tracker": ("money", "https://www.atlanticcouncil.org/cbdctracker/", "CBDC"),
     # positioning
     "cot": ("positioning", "https://publicreporting.cftc.gov/resource/6dca-aqww.json?$limit=1&$order=report_date_as_yyyy_mm_dd%20DESC", "report_date"),
-    "ici_flows": ("positioning", "https://www.ici.org/research/stats/flows", "flows"),
+    # ICI fund flows are dropped, ici.org refuses automated clients.
     # machines
-    "avionics_intl": ("machines", "https://www.aviationtoday.com/feed/", "<item"),
-    "diesel_progress": ("machines", "https://www.dieselprogress.com/rss", "<item"),
-    "sae_news": ("machines", "https://www.sae.org/rss/news", "<item"),
+    # Dropped: Avionics International (403), Diesel Progress (now Power Progress,
+    # no feed) and SAE (no feed). These three trade feeds answer instead.
+    "avweb": ("machines", "https://www.avweb.com/feed/", "<item"),
+    "oem_off_highway": ("machines", "https://www.oemoffhighway.com/rss", "<item"),
+    "semi_engineering": ("machines", "https://semiengineering.com/feed/", "<item"),
     "faa_rules": ("machines", FEDREG.format("federal-aviation-administration") + "&conditions[type][]=RULE", "results"),
-    "easa": ("machines", "https://www.easa.europa.eu/en/rss", "<item"),
+    "easa_news": ("machines", "https://www.easa.europa.eu/en/newsroom-and-events/news/feed.xml", "<item"),
+    "easa_rules": ("machines", "https://www.easa.europa.eu/en/document-library/regulations/feed.xml", "<item"),
+    "easa_proposals": ("machines", "https://www.easa.europa.eu/en/document-library/notices-of-proposed-amendment/feed.xml", "<item"),
     "export_controls": ("machines", FEDREG.format("industry-and-security-bureau"), "results"),
-    "tsmc_revenue": ("machines", "https://investor.tsmc.com/english/monthly-revenue", "Revenue"),
-    "sia_sales": ("machines", "https://www.semiconductors.org/feed/", "<item"),
-    "korea_20d": ("machines", "https://www.customs.go.kr/english/main.do", "Korea"),
+    # TSMC's investor site refuses automated clients; the Taiwan Stock Exchange
+    # publishes every listed company's monthly revenue. TSMC is company 2330.
+    "tsmc_revenue": ("machines", "https://openapi.twse.com.tw/v1/opendata/t187ap05_L", '"2330"'),
+    # SIA's site refuses automated clients; SIA's figures are the WSTS billings.
+    "sia_sales": ("machines", "https://www.wsts.org/67/Historical-Billings-Report", "Historical-Billings-Report"),
+    # Korea 20-day exports are dropped: no machine-readable route found.
     # crown
     "bjj_heroes": ("crown", "https://www.bjjheroes.com/feed", "<item"),
-    "flograppling": ("crown", "https://www.flograppling.com/rss", "<item"),
+    # FloGrappling has no feed (404).
+    "jits_magazine": ("crown", "https://jitsmagazine.com/feed/", "<item"),
     # palantir
     "contracts": ("palantir", "https://www.defense.gov/DesktopModules/ArticleCS/RSS.ashx?ContentType=400&Site=945&max=5", "<item"),
     "odni_reports": ("palantir", "https://www.odni.gov/newsroom/?query-19-category=reports", "report"),

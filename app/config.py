@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     pinecone_api_key: str = ""
     pinecone_env: str = ""
     eia_api_key: str = ""
+    usda_fas_api_key: str = ""
     # SEC asks automated clients to identify themselves; sent in the User-Agent
     sec_contact_email: str = ""
 

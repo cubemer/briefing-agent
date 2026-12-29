@@ -20,8 +20,7 @@ channels:
       WCESTUS1: [5, hard]   # EIA key
       natgas_storage: [6, hard]
       DCOILWTICO: [6, hard]
-      momr: [13, mixed]
-    drop: []
+    drop: [momr]   # opec.org refuses automated clients
   money:
     weight: high
     keep:
@@ -52,22 +51,20 @@ channels:
     weight: high
     keep:
       cot: [3, weak]   # background only
-      ici_flows: [7, hunch]
       church_attendance: [60, weak]   # yearly culture note
-    drop: []
+    drop: [ici_flows]   # ici.org refuses automated clients
   machines:
     weight: high
     keep:
       trade_press: [1, hunch]
       faa_easa: [0, hard]
-      korea_20d: [1, hard]
-      tsmc_revenue: [10, hard]
+      tsmc_revenue: [10, hard]   # read from Taiwan Stock Exchange open data
       export_controls: [0, hard]
       capex: [30, hard]
-      sia_sales: [35, hard]
+      sia_sales: [35, hard]   # read from WSTS billings
       census_chips: [35, hard]
       grid_queue: [30, weak]
-    drop: [arxiv_eess]
+    drop: [arxiv_eess, korea_20d]   # korea: no machine-readable route
   crown:
     weight: normal
     keep:
