@@ -84,7 +84,7 @@ async def fetch_fred(
                 async with limit:
                     return series_id, await fetch_fred_series(client, series_id, since)
             except Exception as e:
-                logger.error("FRED fetch failed for %s: %s", series_id, e)
+                logger.error("FRED fetch failed for %s: %s", series_id, type(e).__name__)
                 return series_id, []
 
         results = await asyncio.gather(*map(one, ids))

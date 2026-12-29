@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 CURRENT_URL = "https://www.sec.gov/cgi-bin/browse-edgar"
 SEC = "https://www.sec.gov"
 ATOM = "{http://www.w3.org/2005/Atom}"
-SEC_CONCURRENCY = 5  # SEC allows 10 requests a second; stay well under
+SEC_CONCURRENCY = 2  # SEC allows 10 a second; the Fly machine is small, so go gently
 
 FORM_13D = "SCHEDULE 13D"
 FORM_4 = "4"
@@ -92,7 +92,7 @@ async def fetch_current(
             r.raise_for_status()
         return parse_current(r.text, form)
     except Exception as e:
-        logger.error("EDGAR current-filings fetch failed for %s: %s", form, e)
+        logger.error("EDGAR current-filings fetch failed for %s: %s", form, type(e).__name__)
         return []
 
 
@@ -140,7 +140,7 @@ def parse_form4(xml: str, accession: str = "", url: str = "") -> list[InsiderBuy
 _RAW_XML = re.compile(r'href="(/Archives/edgar/data/\d+/\d+/[^"/]+\.xml)"')
 
 
-async def fetch_form4_buys(count: int = 100, contact: str | None = None) -> list[InsiderBuy]:
+async def fetch_form4_buys(count: int = 40, contact: str | None = None) -> list[InsiderBuy]:
     """Open-market insider purchases among the newest `count` Form 4 feed entries."""
     headers = _headers(contact)
     filings = await fetch_current(FORM_4, count, contact)
@@ -162,7 +162,7 @@ async def fetch_form4_buys(count: int = 100, contact: str | None = None) -> list
                     doc.raise_for_status()
                 return parse_form4(doc.text, filing.accession, filing.url)
             except Exception as e:
-                logger.error("Form 4 fetch failed for %s: %s", filing.accession, e)
+                logger.error("Form 4 fetch failed for %s: %s", filing.accession, type(e).__name__)
                 return []
 
         results = await asyncio.gather(*map(one, filings))

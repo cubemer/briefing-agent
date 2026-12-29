@@ -68,7 +68,7 @@ async def fetch_cot(
                 r.raise_for_status()
                 obs = parse_cot(market, r.json())
             except Exception as e:
-                logger.error("COT fetch failed for %s: %s", market, e)
+                logger.error("COT fetch failed for %s: %s", market, type(e).__name__)
                 continue
             if obs:
                 out[obs[0].series_id] = obs

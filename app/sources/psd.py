@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 PSD_URL = "https://api.fas.usda.gov/api/psd/commodity/{code}/{scope}/year/{year}"
 PSD_PAGE = "https://apps.fas.usda.gov/psdonline/app/index.html#/app/advQuery"
-PSD_CONCURRENCY = 4
+PSD_CONCURRENCY = 2
 
 COMMODITIES = {"soybeans": "2222000"}
 # attribute ID -> name; quantities are in thousand metric tons
@@ -28,6 +28,8 @@ WORLD = "00"
 # (country code, figure) pairs worth a series of their own
 COUNTRY_FIGURES = {("CH", "imports"), ("BR", "production"), ("BR", "exports"), ("US", "exports")}
 COUNTRY_NAMES = {WORLD: "world", "CH": "china", "BR": "brazil", "US": "us"}
+# One small request per place; "country/all" is 60 times the size for the same rows
+SCOPES = ["world", *sorted({f"country/{country}" for country, _ in COUNTRY_FIGURES})]
 
 
 def series_id(commodity: str, country: str, figure: str) -> str:
@@ -74,7 +76,7 @@ def link_years(points: dict[str, list[tuple[date, float, str]]]) -> dict[str, li
 
 
 async def fetch_psd(
-    years: int = 12, api_key: str | None = None, latest_year: int | None = None
+    years: int = 11, api_key: str | None = None, latest_year: int | None = None
 ) -> dict[str, list[Observation]]:
     """Market-year history for each PSD series, oldest first. Returns nothing without a key.
 
@@ -107,7 +109,7 @@ async def fetch_psd(
             *(
                 one(commodity, scope, year)
                 for commodity in COMMODITIES
-                for scope in ("world", "country/all")
+                for scope in SCOPES
                 for year in range(last - years + 1, last + 1)
             )
         )

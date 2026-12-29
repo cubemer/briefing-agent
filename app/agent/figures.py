@@ -5,7 +5,6 @@ finished lines and may quote them; it never produces a figure of its own.
 """
 from __future__ import annotations
 
-import asyncio
 import logging
 from datetime import date
 
@@ -175,15 +174,15 @@ async def collect_figures(store: Store | None = None) -> Collected:
             errors.append(f"{name} error: {type(e).__name__}")
             return empty
 
-    fred, eia, cot, psd, new_13d, form_d, buys = await asyncio.gather(
-        safe("FRED", fetch_fred(), {}),
-        safe("EIA", fetch_eia(), {}),
-        safe("COT", fetch_cot(), {}),
-        safe("PSD", fetch_psd(), {}),
-        safe("Schedule 13D", fetch_current(FORM_13D), []),
-        safe("Form D", fetch_current(FORM_D), []),
-        safe("Form 4", fetch_form4_buys(), []),
-    )
+    # One source at a time: run together they starved the 256 MB Fly machine
+    # (first live run, 2026-12-29: minutes of connect timeouts, health check failing).
+    fred = await safe("FRED", fetch_fred(), {})
+    eia = await safe("EIA", fetch_eia(), {})
+    cot = await safe("COT", fetch_cot(), {})
+    psd = await safe("PSD", fetch_psd(), {})
+    new_13d = await safe("Schedule 13D", fetch_current(FORM_13D), [])
+    form_d = await safe("Form D", fetch_current(FORM_D), [])
+    buys = await safe("Form 4", fetch_form4_buys(), [])
     series: dict[str, list[Observation]] = {**fred, **eia, **cot, **psd}
 
     own_store = store is None
