@@ -1,0 +1,91 @@
+# Channels and signals for the research brief.
+# Each signal reads [delay in days, evidence grade].
+# Grades: hard (a published number), tested, mixed, weak, hunch.
+# Delays are typical; scripts/check_sources.py confirms what answers.
+version: 2
+channels:
+  food:
+    weight: high
+    keep:
+      wasde: [12, hard]
+      psd: [12, hard]
+      crop_progress: [1, hard]
+      ffpi: [7, hard]
+      blm_land_sales: [0, hard]
+      afida_farmland: [700, weak]   # yearly, Sunday only
+    drop: []
+  energy:
+    weight: normal
+    keep:
+      WCESTUS1: [5, hard]   # EIA key
+      natgas_storage: [6, hard]
+      DCOILWTICO: [6, hard]
+      momr: [13, mixed]
+    drop: []
+  money:
+    weight: high
+    keep:
+      WALCL: [1, hard]
+      RRPONTSYD: [1, hard]
+      WTREGEN: [1, hard]
+      T10Y2Y: [1, mixed]
+      BAMLH0A0HYM2: [1, hard]
+      DTWEXBGS: [4, hard]
+      central_banks: [0, mixed]
+      auctions: [0, hard]
+      cbdc_news: [0, mixed]
+    drop: [tic]
+  people:
+    weight: low
+    keep:
+      ICSA: [5, hard]
+      warn: [3, hunch]
+      CPIAUCSL: [12, hard]
+      UNRATE: [5, hard]
+      U6RATE: [5, hard]
+      IHLIDXUSTPSOFTDEVE: [14, hard]
+      IHLIDXUSTPCONS: [14, hard]
+      IHLIDXUSTPELECENGI: [14, hard]
+      IHLIDXUSTPDRIV: [14, hard]
+    drop: [JTSJOL]
+  positioning:
+    weight: high
+    keep:
+      cot: [3, weak]   # background only
+      ici_flows: [7, hunch]
+      church_attendance: [60, weak]   # yearly culture note
+    drop: []
+  machines:
+    weight: high
+    keep:
+      trade_press: [1, hunch]
+      faa_easa: [0, hard]
+      korea_20d: [1, hard]
+      tsmc_revenue: [10, hard]
+      export_controls: [0, hard]
+      capex: [30, hard]
+      sia_sales: [35, hard]
+      census_chips: [35, hard]
+      grid_queue: [30, weak]
+    drop: [arxiv_eess]
+  crown:
+    weight: normal
+    keep:
+      transits: [0, hunch]
+      tarot_card: [0, hunch]
+      grappling: [1, hard]
+    drop: []
+  palantir:
+    weight: high
+    keep:
+      sc_13d: [7, tested]
+      form_4: [2, mixed]
+      contracts: [0, mixed]
+      form_d: [15, hunch]
+      intel_reports: [0, hunch]
+    drop: [f13, congress, lobbying, jets]
+brief:
+  max_bullets: 12
+  daily: [due_next, sky, glossary]
+  weekly: [money_map, silicon, palantir, channels, sky_test, misses]
+  never_show: []

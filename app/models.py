@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import date as Date
 from datetime import datetime
 
 from pydantic import BaseModel, computed_field
@@ -46,6 +47,27 @@ class Completeness(BaseModel):
     complete: bool
     suggested_queries: list[str]
     reasoning: str
+
+
+class Observation(BaseModel):
+    """One published number. The brief may only state figures that come from one of these."""
+
+    series_id: str
+    date: Date
+    value: float
+    prior: float | None = None
+    release: str | None = None
+    source_url: str = ""
+
+    @property
+    def change(self) -> float | None:
+        return None if self.prior is None else self.value - self.prior
+
+    @property
+    def pct_change(self) -> float | None:
+        if self.prior in (None, 0):
+            return None
+        return (self.value - self.prior) / abs(self.prior) * 100
 
 
 class Story(BaseModel):
