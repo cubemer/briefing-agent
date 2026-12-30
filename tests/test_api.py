@@ -71,6 +71,29 @@ async def test_run_returns_accepted():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "client_host,headers",
+    [
+        ("172.16.5.2", {}),
+        ("172.16.5.2", {"X-Forwarded-For": "127.0.0.1"}),
+        ("127.0.0.1", {"Fly-Client-IP": "203.0.113.7"}),
+    ],
+    ids=["outside address", "forged forwarded header", "through the fly proxy"],
+)
+async def test_run_refuses_outside_requests(client_host, headers):
+    with patch.object(main_module, "briefing_graph") as mock_graph:
+        mock_graph.ainvoke = AsyncMock()
+        transport = ASGITransport(app=app, client=(client_host, 5000))
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.post("/run", headers=headers)
+        await asyncio.sleep(0)
+
+    assert resp.status_code == 403
+    mock_graph.ainvoke.assert_not_called()
+    assert main_module._run_state["status"] == RunStatus.IDLE
+
+
+@pytest.mark.asyncio
 async def test_run_rejects_duplicate():
     main_module._run_state["status"] = RunStatus.RUNNING
     main_module._run_state["started_at"] = 1000.0

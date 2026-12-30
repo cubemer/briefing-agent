@@ -130,6 +130,8 @@ The machine runs 24/7 (`auto_stop_machines = off`). Supercronic inside the conta
 
 ## Run manually
 
+The app refuses run requests from outside its own machine, so start one from inside:
+
 ```bash
 fly ssh console -C "curl -s -X POST http://localhost:8080/run"
 ```

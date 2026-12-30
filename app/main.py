@@ -3,7 +3,7 @@ import logging
 import time
 from enum import Enum
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
 
 from app.agent.graph import briefing_graph
 from app.agent.nodes import BriefingState
@@ -88,7 +88,18 @@ async def health():
     return {"status": "ok"}
 
 
-@app.post("/run")
+def local_only(request: Request) -> None:
+    """Refuse callers outside this machine: a run spends API credits and messages Telegram.
+
+    Requests through fly.io's proxy arrive from a non-loopback address and carry
+    Fly-Client-IP. Either one is enough to refuse.
+    """
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1") or "fly-client-ip" in request.headers:
+        raise HTTPException(status_code=403, detail="Runs can only be started from this machine")
+
+
+@app.post("/run", dependencies=[Depends(local_only)])
 async def run_brief():
     if _run_state["status"] == RunStatus.RUNNING:
         elapsed = time.time() - (_run_state["started_at"] or time.time())
