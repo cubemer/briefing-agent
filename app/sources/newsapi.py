@@ -31,7 +31,8 @@ async def fetch_newsapi(
     queries = queries or DEFAULT_QUERIES
     stories: list[Story] = []
 
-    async with httpx.AsyncClient(timeout=15.0) as client:
+    # The key goes in a header: error messages quote the URL, and those get logged
+    async with httpx.AsyncClient(timeout=15.0, headers={"X-Api-Key": api_key}) as client:
         for query in queries:
             try:
                 resp = await client.get(
@@ -40,7 +41,6 @@ async def fetch_newsapi(
                         "q": query,
                         "sortBy": "publishedAt",
                         "pageSize": 10,
-                        "apiKey": api_key,
                     },
                 )
                 resp.raise_for_status()

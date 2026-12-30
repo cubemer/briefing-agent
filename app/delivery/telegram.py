@@ -33,8 +33,12 @@ async def send_brief(text: str, bot_token: str, chat_id: str) -> bool:
                     },
                 )
                 resp.raise_for_status()
+            except httpx.HTTPStatusError as e:
+                # The request URL carries the bot token, so never log the error itself
+                logger.error("Telegram send failed: HTTP %d", e.response.status_code)
+                return False
             except httpx.HTTPError as e:
-                logger.error("Telegram send failed: %s", e)
+                logger.error("Telegram send failed: %s", type(e).__name__)
                 return False
 
     return True
