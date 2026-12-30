@@ -2,6 +2,8 @@
 
 A personal agentic briefing system. Fires at 5am MT, ingests news from multiple sources, filters for relevance, deduplicates against memory, and delivers a tight bullet-point brief to Telegram — before Muay Thai.
 
+[Case study](https://briefing.poroq.com)
+
 Replacement for doomscrolling. Signal over noise.
 
 ---
@@ -89,7 +91,7 @@ briefing-agent/
 │       └── telegram.py
 ├── config/
 │   └── feeds.yaml           # RSS feed list
-├── tests/                   # 80+ unit tests
+├── tests/                   # unit tests, no keys or network needed
 ├── crontab                  # fires POST /run at 5am MT
 ├── start.sh                 # launches supercronic + uvicorn
 ├── Dockerfile
@@ -116,6 +118,8 @@ Set these as fly.io secrets: `fly secrets set KEY=value`
 
 ## Deploy
 
+Every push to `master` runs the tests, then deploys to fly.io only if they pass. To deploy by hand:
+
 ```bash
 fly deploy
 ```
@@ -127,11 +131,20 @@ The machine runs 24/7 (`auto_stop_machines = off`). Supercronic inside the conta
 ## Run manually
 
 ```bash
-curl -X POST https://morning-brief-agent.fly.dev/run
+fly ssh console -C "curl -s -X POST http://localhost:8080/run"
 ```
 
 Check status:
 
 ```bash
-curl https://morning-brief-agent.fly.dev/status
+fly ssh console -C "curl -s http://localhost:8080/status"
+```
+
+---
+
+## Tests
+
+```bash
+pip install -r requirements.txt
+python -m pytest
 ```
