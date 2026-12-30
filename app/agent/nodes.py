@@ -9,19 +9,25 @@ from typing import Annotated, TypedDict
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
 
-from app.agent.figures import collect_figures, figure_line, pick_figures
+from app.agent.figures import collect_figures, figure_line, figure_reference, pick_figures
+from app.agent.number_guard import unsupported_numbers
 from app.agent.prompts import (
     COMPLETENESS_PROMPT,
+    GROUP_PROMPT,
     SCORE_PROMPT,
     SUMMARIZE_PROMPT,
     SYNTHESIZE_PROMPT,
 )
 from app.config import settings
 from app.delivery.telegram import send_brief, send_failure_alert
+from app.delivery.telegram import MAX_MESSAGE_LEN
 from app.memory.pinecone import BriefMemory
+from app.memory.store import Store
 from app.models import (
     BriefOutput,
     Completeness,
+    EventGroups,
+    Reference,
     ScoreBatch,
     Story,
     StoryBullet,
@@ -34,6 +40,8 @@ from app.sources.rss import fetch_rss
 logger = logging.getLogger(__name__)
 
 SCORE_BATCH = 20  # stories per scoring call
+MIN_DESCRIPTION = 40  # characters; below this there is nothing to summarize
+MAX_NOTES = 5
 
 
 class BriefingState(TypedDict):
@@ -48,6 +56,7 @@ class BriefingState(TypedDict):
     route: str
     figures: list  # app.agent.figures.Figure, computed in Python from stored numbers
     filing_lines: list[str]
+    filing_refs: list  # app.models.Reference, one per filing line
     deltas_done: bool
 
 
@@ -138,12 +147,14 @@ async def compute_deltas_node(state: BriefingState) -> dict:
         logger.error("Numbers and filings failed: %s", e)
         return {"deltas_done": True, "errors": [f"Numbers error: {type(e).__name__}"]}
     logger.info(
-        "Numbers: %d series, %d new readings; %d filing lines",
+        "Numbers: %d series, %d new readings; %d filing lines%s",
         len(collected.figures), sum(f.is_new for f in collected.figures), len(collected.filing_lines),
+        " (cold start: no history on file)" if collected.cold_start else "",
     )
     return {
         "figures": collected.figures,
         "filing_lines": collected.filing_lines,
+        "filing_refs": collected.filing_refs,
         "deltas_done": True,
         "errors": collected.errors,
     }
@@ -175,16 +186,23 @@ async def score_filter_node(state: BriefingState) -> dict:
         return {"filtered_stories": []}
 
     llm = _get_haiku()
+    failed = 0
 
     async def score_batch(batch: list[Story]) -> list[Story]:
+        nonlocal failed
         listing = "\n\n".join(
             f"id: {i}\ntitle: {s.title}\ndescription: {s.description}"
             for i, s in enumerate(batch)
         )
-        try:
-            result = await _ask(llm, ScoreBatch, SCORE_PROMPT.format(stories=listing))
-        except Exception as e:
-            logger.error("Scoring failed for a batch of %d: %s", len(batch), e)
+        result = None
+        for attempt in (1, 2):  # one retry, then give the batch up and say so
+            try:
+                result = await _ask(llm, ScoreBatch, SCORE_PROMPT.format(stories=listing))
+                break
+            except Exception as e:
+                logger.error("Scoring failed for a batch of %d (attempt %d): %s", len(batch), attempt, e)
+        if result is None:
+            failed += len(batch)
             return []
         by_id = {r.id: r for r in result.scores}
         kept = []
@@ -201,10 +219,56 @@ async def score_filter_node(state: BriefingState) -> dict:
     batches = [stories[i : i + SCORE_BATCH] for i in range(0, len(stories), SCORE_BATCH)]
     scored = [s for kept in await asyncio.gather(*map(score_batch, batches)) for s in kept]
 
-    # Sort by relevance descending
-    scored.sort(key=lambda s: s.relevance_score, reverse=True)
+    # Most relevant first; at equal score a story with a description beats one without
+    scored.sort(
+        key=lambda s: (s.relevance_score, len(s.description.strip()) >= MIN_DESCRIPTION),
+        reverse=True,
+    )
     logger.info("Score filter: %d/%d stories pass threshold", len(scored), len(stories))
-    return {"filtered_stories": scored}
+
+    errors = [f"Scoring failed for {failed} stories"] if failed else []
+    events, group_error = await _group_events(llm, scored)
+    if group_error:
+        errors.append(group_error)
+    out: dict = {"filtered_stories": events}
+    if errors:
+        out["errors"] = errors
+    return out
+
+
+async def _group_events(llm, stories: list[Story]) -> tuple[list[Story], str | None]:
+    """Fold stories on the same event into the best-scored one. `stories` is best first.
+
+    Returns the lead stories in their original order, and an error if grouping failed
+    (in which case every story is kept).
+    """
+    for s in stories:
+        s.also_reported = 0
+    if len(stories) < 2:
+        return stories, None
+    listing = "\n\n".join(
+        f"id: {i}\ntitle: {s.title}\ndescription: {s.description[:200]}"
+        for i, s in enumerate(stories)
+    )
+    try:
+        result = await _ask(llm, EventGroups, GROUP_PROMPT.format(stories=listing))
+    except Exception as e:
+        logger.error("Event grouping failed, keeping all %d stories: %s", len(stories), e)
+        return stories, "Duplicate grouping failed; some bullets may repeat an event"
+
+    seen: set[int] = set()
+    leads: list[int] = []
+    for group in result.groups:
+        ids = sorted({i for i in group if 0 <= i < len(stories) and i not in seen})
+        if not ids:
+            continue
+        seen.update(ids)
+        stories[ids[0]].also_reported = len(ids) - 1  # lowest id is the best scored
+        leads.append(ids[0])
+    leads += [i for i in range(len(stories)) if i not in seen]  # ids the model left out
+    kept = [stories[i] for i in sorted(leads)]
+    logger.info("Event grouping: %d stories cover %d events", len(stories), len(kept))
+    return kept, None
 
 
 async def completeness_check_node(state: BriefingState) -> dict:
@@ -266,6 +330,12 @@ async def summarize_node(state: BriefingState) -> dict:
 
     async def summarize(story: Story) -> StoryBullet:
         topic = max(story.topic_scores, key=story.topic_scores.get, default="")
+        if len(story.description.strip()) < MIN_DESCRIPTION:
+            # Nothing to summarize: print the headline alone rather than pad it
+            return StoryBullet(
+                headline=story.title, context="", url=story.url, topic=topic,
+                also_reported=story.also_reported,
+            )
         try:
             data = await _ask(
                 llm,
@@ -278,7 +348,10 @@ async def summarize_node(state: BriefingState) -> dict:
         except Exception as e:
             logger.error("Summarize failed for '%s': %s", story.title, e)
             headline, context = story.title, story.description[:100]
-        return StoryBullet(headline=headline, context=context, url=story.url, topic=topic)
+        return StoryBullet(
+            headline=headline, context=context, url=story.url, topic=topic,
+            also_reported=story.also_reported,
+        )
 
     summaries = list(await asyncio.gather(*map(summarize, stories)))
     return {"summaries": summaries}
@@ -299,8 +372,8 @@ async def synthesize_node(state: BriefingState) -> dict:
     )
     background = [f for f in figures if f.background and f.is_new]
     figures_text = "\n".join(
-        [figure_line(f, link=False) for f in shown]
-        + [figure_line(f, link=False) + " [background only]" for f in background]
+        [figure_line(f) for f in shown]
+        + [figure_line(f) + " [background only]" for f in background]
     )
     prompt = SYNTHESIZE_PROMPT.format(
         bullets=bullets_text or "(none)",
@@ -308,11 +381,34 @@ async def synthesize_node(state: BriefingState) -> dict:
         filings="\n".join(filing_lines) or "(none)",
     )
 
-    try:
-        response = await llm.ainvoke([HumanMessage(content=prompt)])
+    sources = [bullets_text, figures_text, *filing_lines]
+    today = datetime.now(timezone.utc)
+    allowed = {today.day, today.month, today.year}
+
+    async def draft(extra: str = "") -> str:
+        response = await llm.ainvoke([HumanMessage(content=prompt + extra)])
         text = _get_text(response.content).strip()
         if not text:
             raise ValueError("empty reply")
+        return text
+
+    try:
+        text = await draft()
+        invented = unsupported_numbers(text, sources, allowed)
+        if invented:
+            logger.warning("Synthesis used numbers it was not given: %s. Retrying once.", invented)
+            text = await draft(
+                "\n\nYour previous draft used numbers that are not in the material above: "
+                + ", ".join(invented)
+                + ". Rewrite it using only numbers that appear above, copied exactly."
+            )
+            invented = unsupported_numbers(text, sources, allowed)
+        if invented:
+            logger.error("Synthesis still used unsupported numbers: %s. Using plain summary.", invented)
+            return {
+                "synthesis": _plain_synthesis(summaries, shown, filing_lines),
+                "errors": ["Synthesis stated unsupported numbers; plain summary used instead"],
+            }
         return {"synthesis": text}
     except Exception as e:
         logger.error("Synthesis failed: %s", e)
@@ -322,16 +418,30 @@ async def synthesize_node(state: BriefingState) -> dict:
         }
 
 
+def _plain_synthesis(summaries, shown, filing_lines) -> str:
+    """A summary built without the model, from lines that are already verified."""
+    parts = []
+    if summaries:
+        parts.append(f"Top story: {summaries[0].headline}.")
+    if shown:
+        parts.append("Largest move in today's numbers: " + figure_line(shown[0])[2:] + ".")
+    if filing_lines:
+        parts.append(f"{len(filing_lines)} new filing lines below.")
+    return " ".join(parts) or "No significant stories today."
+
+
 async def store_deliver_node(state: BriefingState) -> dict:
     """Node 7: Store in Pinecone and deliver via Telegram."""
     summaries = state.get("summaries", [])
     synthesis = state.get("synthesis", "")
     errors = state.get("errors", [])
-    figure_lines = [figure_line(f) for f in pick_figures(state.get("figures") or [])]
-    filing_lines = state.get("filing_lines") or []
+    summaries = list(summaries)
+    shown = pick_figures(state.get("figures") or [])
+    filing_lines = list(state.get("filing_lines") or [])
+    filing_refs = list(state.get("filing_refs") or [])
 
     # Nothing at all to say: send the failure alert
-    if not summaries and not figure_lines and not filing_lines:
+    if not summaries and not shown and not filing_lines:
         error_msg = "; ".join(errors) if errors else "No stories passed filters"
         await send_failure_alert(
             error_msg, settings.telegram_bot_token, settings.telegram_chat_id
@@ -340,11 +450,43 @@ async def store_deliver_node(state: BriefingState) -> dict:
 
     # Format the brief
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    brief = BriefOutput(
-        date=today, synthesis=synthesis, bullets=summaries,
-        figures=figure_lines, filings=filing_lines,
+    notes = [e if len(e) <= 160 else e[:157] + "..." for e in dict.fromkeys(errors)][:MAX_NOTES]
+    refs_url = f"{settings.public_url.rstrip('/')}/refs/{today}"
+
+    def build() -> str:
+        return BriefOutput(
+            date=today, synthesis=synthesis, bullets=summaries,
+            figures=[figure_line(f) for f in shown], filings=filing_lines,
+            notes=notes, refs_url=refs_url,
+        ).format()
+
+    # One Telegram message, always: trim from the least important end until it fits
+    formatted = build()
+    while len(formatted) > MAX_MESSAGE_LEN and (filing_lines or shown or len(summaries) > 1):
+        if filing_lines:
+            filing_lines.pop()
+            if len(filing_refs) > len(filing_lines):
+                filing_refs.pop()
+        elif shown:
+            shown.pop()
+        else:
+            summaries.pop()
+        formatted = build()
+
+    # The sources behind every line that made it in, for the references page
+    refs = (
+        [Reference(section="Stories", label=b.headline, url=b.url) for b in summaries]
+        + [figure_reference(f) for f in shown]
+        + filing_refs
     )
-    formatted = brief.format()
+    try:
+        store = Store()
+        try:
+            store.save_brief(today, formatted, refs)
+        finally:
+            store.close()
+    except Exception as e:
+        logger.error("Could not save the references page: %s", type(e).__name__)
 
     # Store in Pinecone
     try:

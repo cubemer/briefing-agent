@@ -5,15 +5,16 @@ The VPS holds the permanent copy; sync to it is a later piece of step 3.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 import statistics
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from app.config import settings
-from app.models import Filing, InsiderBuy, Observation
+from app.models import Filing, InsiderBuy, Observation, Reference
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS observations (
@@ -42,6 +43,12 @@ CREATE TABLE IF NOT EXISTS insider_buys (
     price     REAL NOT NULL,
     url       TEXT NOT NULL,
     PRIMARY KEY (accession, date, shares, price)
+);
+CREATE TABLE IF NOT EXISTS briefs (
+    day     TEXT PRIMARY KEY,
+    body    TEXT NOT NULL,
+    refs    TEXT NOT NULL,
+    created TEXT NOT NULL
 );
 """
 
@@ -160,6 +167,27 @@ class Store:
                 new.append(b)
         self._db.commit()
         return new
+
+    def save_brief(self, day: str, body: str, refs: list[Reference]) -> None:
+        """Keep a sent brief and its sources. A second run on the same day replaces the first."""
+        self._db.execute(
+            "INSERT OR REPLACE INTO briefs VALUES (?, ?, ?, ?)",
+            (day, body, json.dumps([r.model_dump() for r in refs]),
+             datetime.now(timezone.utc).isoformat(timespec="seconds")),
+        )
+        self._db.commit()
+
+    def get_brief(self, day: str | None = None) -> tuple[str, str, list[Reference]] | None:
+        """(day, body, references) for one day, or for the newest brief when day is None."""
+        query = "SELECT day, body, refs FROM briefs "
+        row = (
+            self._db.execute(query + "WHERE day = ?", (day,)).fetchone()
+            if day
+            else self._db.execute(query + "ORDER BY day DESC LIMIT 1").fetchone()
+        )
+        if row is None:
+            return None
+        return row[0], row[1], [Reference(**r) for r in json.loads(row[2])]
 
     def snapshot(self, dest: str | Path) -> None:
         """A consistent copy of the database, safe to take while it is in use."""

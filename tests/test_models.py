@@ -106,8 +106,9 @@ def test_brief_output_format_bullets():
         ],
     )
     formatted = brief.format()
-    assert "• H1 — C1 → https://a.com" in formatted
-    assert "• H2 — C2 → https://b.com" in formatted
+    assert "• H1 — C1" in formatted
+    assert "• H2 — C2" in formatted
+    assert "https://a.com" not in formatted  # sources live on the references page
 
 
 def test_brief_output_format_separator():

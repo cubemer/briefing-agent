@@ -25,6 +25,8 @@ class Settings(BaseSettings):
 
     # Local history (SQLite file and saved filings); the VPS holds the permanent copy
     data_dir: str = "data"
+    # Where this app is reachable; the brief links to its references page here
+    public_url: str = "https://morning-brief-agent.fly.dev"
 
     # Pipeline
     max_retries: int = 2

@@ -27,6 +27,7 @@ You are a concise news summarizer. Given a news story, produce:
 
 Rules:
 - No fluff, no filler, no opinions
+- If the description is thin, write less. Never comment on missing information or on the story itself
 - Do not hallucinate — only reference information from the provided story
 - Keep it factual and direct
 
@@ -43,6 +44,8 @@ Rules:
 - Be direct — no "today's brief covers..." meta-talk
 - Connect dots across stories if there's a meaningful thread
 - No fluff
+- If numbers or filings are listed below, one sentence must say what moved in them. Lead with
+  money (liquidity, rates, the dollar) and filings when they are there
 - State a number only if it appears below, copied exactly. Never calculate, round or estimate a new one
 - Lines marked "background only" may add color but must not carry a conclusion on their own
 - No buy or sell calls
@@ -55,6 +58,18 @@ Today's numbers (computed from published data):
 
 New filings:
 {filings}
+"""
+
+GROUP_PROMPT = """\
+Group the news stories below by the event they report. Two stories belong together only if
+they cover the same specific event (the same strike, launch, ruling or announcement), not
+merely the same topic or country.
+
+Return groups: a list of lists of story ids. Every id must appear in exactly one group; a
+story that shares its event with no other is a group of one.
+
+Stories:
+{stories}
 """
 
 COMPLETENESS_PROMPT = """\

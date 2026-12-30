@@ -11,3 +11,9 @@ def no_live_numbers(monkeypatch):
         return Collected()
 
     monkeypatch.setattr("app.agent.nodes.collect_figures", empty)
+
+
+@pytest.fixture(autouse=True)
+def scratch_data_dir(monkeypatch, tmp_path):
+    """Anything that opens the history store writes to a throwaway folder."""
+    monkeypatch.setattr("app.config.settings.data_dir", str(tmp_path / "data"))

@@ -1,14 +1,18 @@
 import asyncio
 import logging
+import re
 import time
 from enum import Enum
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse
 
 from app.agent.graph import briefing_graph
 from app.agent.nodes import BriefingState
 from app.config import settings
+from app.delivery.refs_page import render_refs
 from app.delivery.telegram import send_failure_alert
+from app.memory.store import Store
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,6 +64,7 @@ async def _run_pipeline():
         "route": "",
         "figures": [],
         "filing_lines": [],
+        "filing_refs": [],
         "deltas_done": False,
     }
 
@@ -97,6 +102,25 @@ def local_only(request: Request) -> None:
     host = request.client.host if request.client else ""
     if host not in ("127.0.0.1", "::1") or "fly-client-ip" in request.headers:
         raise HTTPException(status_code=403, detail="Runs can only be started from this machine")
+
+
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+@app.get("/refs", response_class=HTMLResponse)
+@app.get("/refs/{day}", response_class=HTMLResponse)
+async def references(day: str | None = None):
+    """The sources behind one day's brief (the newest when no day is given)."""
+    if day is not None and not _DAY.match(day):
+        raise HTTPException(status_code=404, detail="No brief for that day")
+    store = Store()
+    try:
+        found = store.get_brief(day)
+    finally:
+        store.close()
+    if found is None:
+        raise HTTPException(status_code=404, detail="No brief for that day")
+    return HTMLResponse(render_refs(found[0], found[2]))
 
 
 @app.post("/run", dependencies=[Depends(local_only)])

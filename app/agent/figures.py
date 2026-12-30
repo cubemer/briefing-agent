@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from app.channels import EVIDENCE_LABEL, load_channels
 from app.memory.store import Delta, Store
-from app.models import Filing, InsiderBuy, Observation
+from app.models import Filing, InsiderBuy, Observation, Reference
 from app.sources.cot import fetch_cot
 from app.sources.edgar import FORM_13D, FORM_D, fetch_current, fetch_form4_buys
 from app.sources.psd import fetch_psd
@@ -24,6 +24,9 @@ MAX_FIGURES = 6        # number lines in one brief
 MAX_FILINGS = 5        # Schedule 13D lines in one brief
 MAX_INSIDER_LINES = 3
 MIN_INSIDER_DOLLARS = 100_000  # smaller open-market buys are left out as noise
+MAX_PER_CHANNEL = 2    # no one channel fills the NUMBERS section
+WEIGHT_FACTOR = {"high": 1.5, "normal": 1.0, "low": 0.6}  # scales how unusual a move must be
+COLD_START_GRACE = 2   # days past a signal's usual delay that still count as fresh
 
 # series ID -> (plain name, unit, what one step back means)
 SERIES = {
@@ -57,6 +60,7 @@ class Figure(BaseModel):
     unit: str
     period: str
     channel: str = ""
+    weight: str = "normal"  # the channel's weight in channels.yaml
     trust: str = ""     # the signal's typical delay and grade, from channels.yaml
     evidence: str = ""  # the grade alone, printed beside the reading's real age
     background: bool = False  # may add color, never carries a conclusion
@@ -73,7 +77,9 @@ class Figure(BaseModel):
 class Collected(BaseModel):
     figures: list[Figure] = []
     filing_lines: list[str] = []
+    filing_refs: list[Reference] = []
     errors: list[str] = []
+    cold_start: bool = False  # no history was on file before this run
 
 
 def describe(series_id: str) -> tuple[str, str, str, str] | None:
@@ -96,10 +102,12 @@ def build_figure(delta: Delta, is_new: bool, release: str | None = None) -> Figu
     if known is None:
         return None
     label, unit, period, signal_name = known
-    signal = load_channels().signal(signal_name)
+    config = load_channels()
+    signal = config.signal(signal_name)
+    weight = next((c.weight for c in config.channels if signal and c.name == signal.channel), "normal")
     return Figure(
         series_id=delta.series_id, label=label, unit=unit, period=period,
-        channel=signal.channel if signal else "",
+        channel=signal.channel if signal else "", weight=weight,
         trust=signal.trust() if signal else "",
         evidence=EVIDENCE_LABEL[signal.evidence] if signal else "",
         background=signal_name == "cot",
@@ -110,10 +118,34 @@ def build_figure(delta: Delta, is_new: bool, release: str | None = None) -> Figu
 
 
 def pick_figures(figures: list[Figure], limit: int = MAX_FIGURES) -> list[Figure]:
-    """New readings only, most unusual first. Background series are never picked."""
-    fresh = [f for f in figures if f.is_new and not f.background]
-    fresh.sort(key=lambda f: abs(f.zscore) if f.zscore is not None else -1.0, reverse=True)
-    return fresh[:limit]
+    """New readings only, ranked by how unusual the move is, scaled by channel weight.
+
+    At most MAX_PER_CHANNEL lines come from one channel. Background series are never picked.
+    """
+
+    def rank(f: Figure) -> float:
+        return -1.0 if f.zscore is None else abs(f.zscore) * WEIGHT_FACTOR.get(f.weight, 1.0)
+
+    fresh = sorted((f for f in figures if f.is_new and not f.background), key=rank, reverse=True)
+    picked: list[Figure] = []
+    per_channel: dict[str, int] = {}
+    for f in fresh:
+        if per_channel.get(f.channel, 0) >= MAX_PER_CHANNEL:
+            continue
+        per_channel[f.channel] = per_channel.get(f.channel, 0) + 1
+        picked.append(f)
+        if len(picked) == limit:
+            break
+    return picked
+
+
+def is_recent(delta: Delta, today: date | None = None) -> bool:
+    """On a cold start nothing can be compared with yesterday, so a reading counts as
+    new only if it is no older than its signal's usual delay plus a short grace."""
+    known = describe(delta.series_id)
+    signal = load_channels().signal(known[3]) if known else None
+    limit = (signal.delay_days if signal else 0) + COLD_START_GRACE
+    return ((today or date.today()) - delta.date).days <= limit
 
 
 def _num(x: float, signed: bool = False) -> str:
@@ -133,29 +165,36 @@ def _tag(when: str, evidence: str) -> str:
     return f"[{when}; {evidence}]" if evidence else f"[{when}]"
 
 
-def figure_line(f: Figure, link: bool = True, today: date | None = None) -> str:
-    text = f"• {f.label} ({f.series_id}): {_num(f.value)} {f.unit}"
+def figure_reference(f: Figure) -> Reference:
+    return Reference(section="Numbers", label=f"{f.label} ({f.series_id})", url=f.source_url)
+
+
+def figure_line(f: Figure, today: date | None = None) -> str:
+    """One line for the brief. The series ID and source link live on the references page."""
+    text = f"• {f.label}: {_num(f.value)} {f.unit}"
     if f.change is not None:
         text += f", {_num(f.change, signed=True)} vs {f.period}"
     if f.zscore is not None:
         text += f", z {f.zscore:+.1f}"
     # A release label (a market year, say) already says what period the figure covers
     when = f.release or f"reading of {f.date.isoformat()}, {age(f.date, today)}"
-    text += " " + _tag(when, f.evidence)
-    return f"{text} → {f.source_url}" if link and f.source_url else text
+    return text + " " + _tag(when, f.evidence)
 
 
 def filing_lines(
     filings_13d: list[Filing], buys: list[InsiderBuy], today: date | None = None
-) -> list[str]:
-    """Lines for new Schedule 13D filings and insider buying, naming companies only."""
+) -> tuple[list[str], list[Reference]]:
+    """Lines for new Schedule 13D filings and insider buying, naming companies only,
+    with one reference per line for the references page."""
     config = load_channels()
     lines: list[str] = []
+    refs: list[Reference] = []
     signal = config.signal("sc_13d")
     grade = EVIDENCE_LABEL[signal.evidence] if signal else ""
     for f in filings_13d[:MAX_FILINGS]:
         when = f"filed {f.filed.isoformat()}, {age(f.filed, today)}"
-        lines.append(f"• Schedule 13D on {f.filer} {_tag(when, grade)} → {f.url}")
+        lines.append(f"• Schedule 13D on {f.filer} {_tag(when, grade)}")
+        refs.append(Reference(section="Paperwork", label=f"Schedule 13D on {f.filer}", url=f.url))
     by_issuer: dict[tuple[str, str], list[InsiderBuy]] = {}
     for b in buys:
         by_issuer.setdefault((b.ticker, b.issuer), []).append(b)
@@ -174,12 +213,15 @@ def filing_lines(
         when = f"latest buy {latest.isoformat()}, {age(latest, today)}"
         lines.append(
             f"• Insider buying at {issuer} ({ticker}): {who} bought ${dollars:,.0f} "
-            f"on the open market {_tag(when, grade)} → {group[0].url}"
+            f"on the open market {_tag(when, grade)}"
         )
-    return lines
+        refs.append(
+            Reference(section="Paperwork", label=f"Form 4, insider buying at {issuer} ({ticker})", url=group[0].url)
+        )
+    return lines, refs
 
 
-async def collect_figures(store: Store | None = None) -> Collected:
+async def collect_figures(store: Store | None = None, today: date | None = None) -> Collected:
     """Fetch every number and filing source, store the results, and say what is new."""
     errors: list[str] = []
 
@@ -206,6 +248,7 @@ async def collect_figures(store: Store | None = None) -> Collected:
     store = store or Store()
     try:
         before = store.latest()
+        cold_start = not before
         store.add_observations([o for obs in series.values() for o in obs])
         after = store.latest()
         figures = []
@@ -213,7 +256,12 @@ async def collect_figures(store: Store | None = None) -> Collected:
             delta = store.delta(sid)
             if delta is None:
                 continue
-            figure = build_figure(delta, is_new=before.get(sid) != after.get(sid), release=obs[-1].release)
+            is_new = before.get(sid) != after.get(sid)
+            if sid not in before:
+                # Nothing on file to compare with (a cold start, or a series that
+                # failed to arrive last time): only a recent reading counts as new
+                is_new = is_new and is_recent(delta, today)
+            figure = build_figure(delta, is_new=is_new, release=obs[-1].release)
             if figure:
                 figures.append(figure)
         fresh_13d = store.add_filings(new_13d)
@@ -222,6 +270,8 @@ async def collect_figures(store: Store | None = None) -> Collected:
     finally:
         if own_store:
             store.close()
+    lines, refs = filing_lines(fresh_13d, fresh_buys, today)
     return Collected(
-        figures=figures, filing_lines=filing_lines(fresh_13d, fresh_buys), errors=errors
+        figures=figures, filing_lines=lines, filing_refs=refs,
+        errors=errors, cold_start=cold_start,
     )

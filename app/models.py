@@ -43,6 +43,12 @@ class StorySummary(BaseModel):
     context: str
 
 
+class EventGroups(BaseModel):
+    """Story ids grouped by the event they report. Every id appears in exactly one group."""
+
+    groups: list[list[int]]
+
+
 class Completeness(BaseModel):
     complete: bool
     suggested_queries: list[str]
@@ -107,6 +113,7 @@ class Story(BaseModel):
     description: str = ""
     topic_scores: dict[str, float] = {}
     relevance_score: float = 0.0
+    also_reported: int = 0  # other stories on the same event, folded into this one
 
     @computed_field
     @property
@@ -120,6 +127,15 @@ class StoryBullet(BaseModel):
     context: str
     url: str
     topic: str = ""
+    also_reported: int = 0
+
+
+class Reference(BaseModel):
+    """One source behind a line of the brief. Listed on the references page, not in the brief."""
+
+    section: str  # "Stories", "Numbers" or "Paperwork"
+    label: str
+    url: str
 
 
 class BriefOutput(BaseModel):
@@ -128,6 +144,8 @@ class BriefOutput(BaseModel):
     bullets: list[StoryBullet]
     figures: list[str] = []  # lines already formatted in Python from stored numbers
     filings: list[str] = []
+    notes: list[str] = []  # what failed during the run, so a thin brief explains itself
+    refs_url: str = ""  # the one link in the brief: a page listing every source
 
     def format(self) -> str:
         lines = [
@@ -139,10 +157,20 @@ class BriefOutput(BaseModel):
             "",
         ]
         for b in self.bullets:
-            lines.append(f"• {b.headline} — {b.context} → {b.url}")
-        for title, section in (("NUMBERS", self.figures), ("PAPERWORK", self.filings)):
+            line = f"• {b.headline}"
+            if b.context:
+                line += f" — {b.context}"
+            if b.also_reported:
+                line += f" (+{b.also_reported} more source{'s' if b.also_reported != 1 else ''})"
+            lines.append(line)
+        notes = [f"• {n}" for n in self.notes]
+        for title, section in (("NUMBERS", self.figures), ("PAPERWORK", self.filings), ("RUN NOTES", notes)):
             if section:
                 if lines[-1] != "":
                     lines.append("")
                 lines += [title, *section]
+        if self.refs_url:
+            if lines[-1] != "":
+                lines.append("")
+            lines.append(f"Sources: {self.refs_url}")
         return "\n".join(lines)

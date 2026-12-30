@@ -33,7 +33,7 @@ def _make_story(title: str = "Test Story", url: str = "https://example.com") -> 
         title=title,
         source="test",
         published_at=datetime.now(timezone.utc),
-        description=f"Description for {title}",
+        description=f"Description for {title}, long enough to be worth summarizing",
     )
 
 
@@ -303,5 +303,85 @@ def test_brief_output_format():
 
     assert "🌅 BRIEF — 2026-03-26" in formatted
     assert "AI and geopolitics" in formatted
-    assert "• AI Bill — New regulation → https://a.com" in formatted
-    assert "• NATO Move — Alliance shift → https://b.com" in formatted
+    assert "• AI Bill — New regulation" in formatted
+    assert "• NATO Move — Alliance shift" in formatted
+
+
+# --- Brief quality: one bullet per event, no filler, visible scoring failures ---
+
+
+@pytest.mark.asyncio
+async def test_score_filter_folds_same_event_stories_into_the_best_one():
+    from app.models import EventGroups
+
+    stories = [_make_story(f"Strike report {i}", url=f"https://example.com/{i}") for i in range(6)]
+    stories.append(_make_story("Chip launch", url="https://example.com/chip"))
+    scores = _scores(0.9, 0.8, 0.7, 0.6, 0.5, 0.45, 0.85)
+    # After sorting by score: Strike 0, Chip launch, Strike 1..5
+    llm = _structured_llm(scores, EventGroups(groups=[[0, 2, 3, 4, 5, 6], [1]]))
+    with patch("app.agent.nodes._get_haiku", return_value=llm):
+        result = await score_filter_node(_make_state(filtered_stories=stories))
+
+    kept = result["filtered_stories"]
+    assert [s.title for s in kept] == ["Strike report 0", "Chip launch"]
+    assert [s.also_reported for s in kept] == [5, 0]
+    assert "errors" not in result
+
+
+@pytest.mark.asyncio
+async def test_grouping_keeps_ids_the_model_leaves_out_and_survives_failure():
+    from app.models import EventGroups
+
+    stories = [_make_story(t, url=f"https://example.com/{t}") for t in ("A", "B", "C")]
+    llm = _structured_llm(_scores(0.9, 0.8, 0.7), EventGroups(groups=[[0, 1], [9]]))
+    with patch("app.agent.nodes._get_haiku", return_value=llm):
+        result = await score_filter_node(_make_state(filtered_stories=stories))
+    assert [s.title for s in result["filtered_stories"]] == ["A", "C"]  # C was never mentioned
+
+    stories = [_make_story(t, url=f"https://example.com/{t}") for t in ("A", "B")]
+    llm = _structured_llm(_scores(0.9, 0.8), RuntimeError("model down"))
+    with patch("app.agent.nodes._get_haiku", return_value=llm):
+        result = await score_filter_node(_make_state(filtered_stories=stories))
+    assert len(result["filtered_stories"]) == 2
+    assert result["errors"] == ["Duplicate grouping failed; some bullets may repeat an event"]
+
+
+@pytest.mark.asyncio
+async def test_scoring_retries_once_and_reports_a_batch_that_still_fails():
+    story = [_make_story("Only")]
+    recovered = _structured_llm(RuntimeError("blip"), _scores(0.9))
+    with patch("app.agent.nodes._get_haiku", return_value=recovered):
+        result = await score_filter_node(_make_state(filtered_stories=story))
+    assert len(result["filtered_stories"]) == 1 and "errors" not in result
+
+    dead = _structured_llm(RuntimeError("down"), RuntimeError("down"))
+    with patch("app.agent.nodes._get_haiku", return_value=dead):
+        result = await score_filter_node(_make_state(filtered_stories=story))
+    assert result == {"filtered_stories": [], "errors": ["Scoring failed for 1 stories"]}
+
+
+@pytest.mark.asyncio
+async def test_story_without_a_description_becomes_a_headline_only_bullet():
+    story = Story(url="https://example.com/x", title="Waiting game begins", source="rss", description="")
+    story.also_reported = 2
+    llm = _structured_llm()  # any model call would raise
+    with patch("app.agent.nodes._get_haiku", return_value=llm):
+        result = await summarize_node(_make_state(filtered_stories=[story]))
+    bullet = result["summaries"][0]
+    assert (bullet.headline, bullet.context, bullet.also_reported) == ("Waiting game begins", "", 2)
+    llm.with_structured_output.return_value.ainvoke.assert_not_called()
+
+
+def test_brief_format_handles_headline_only_and_more_sources():
+    brief = BriefOutput(
+        date="2026-12-29", synthesis="s",
+        bullets=[
+            StoryBullet(headline="Strike", context="What happened", url="https://a", also_reported=5),
+            StoryBullet(headline="Waiting game", context="", url="https://b", also_reported=1),
+        ],
+        notes=["Scoring failed for 20 stories"],
+    )
+    text = brief.format()
+    assert "• Strike — What happened (+5 more sources)\n" in text
+    assert "• Waiting game (+1 more source)\n" in text
+    assert text.endswith("RUN NOTES\n• Scoring failed for 20 stories")
