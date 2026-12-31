@@ -1,0 +1,14 @@
+# briefing-run: start the day's brief. The token is read by curl from a root-only
+# file, so it never appears in a process list or in this unit.
+[Unit]
+Description=Start the morning brief
+After=briefing.service
+Requires=briefing.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/curl -fsS --retry 5 --retry-delay 5 --retry-connrefused --max-time 30 -o /dev/null -X POST -H @/etc/briefing/run-header http://127.0.0.1:8096/run
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

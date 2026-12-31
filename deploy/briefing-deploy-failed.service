@@ -1,0 +1,6 @@
+[Unit]
+Description=Leave a login notice when the brief deploy fails
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "briefing deploy is failing. run: journalctl -u briefing-deploy -p err" > /etc/motd.d/briefing-deploy'

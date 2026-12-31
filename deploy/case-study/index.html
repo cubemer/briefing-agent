@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BriefingAgent — Case Study</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Source+Serif+4:ital,wght@0,400;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0a0b;
+    --surface: #111113;
+    --surface-2: #1a1a1e;
+    --border: #2a2a30;
+    --text: #e8e6e3;
+    --text-dim: #8a8a8f;
+    --accent: #3dd68c;
+    --accent-dim: #2a9964;
+    --red: #e85454;
+    --amber: #e8a834;
+    --blue: #4a9eff;
+    --mono: 'JetBrains Mono', monospace;
+    --serif: 'Source Serif 4', Georgia, serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--serif);
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .noise {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  .container {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 0 24px;
+  }
+
+  /* HERO */
+  header {
+    padding: 80px 0 60px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tag::before {
+    content: '';
+    width: 8px;
+    height: 8px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  h1 {
+    font-family: var(--mono);
+    font-size: 42px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -1.5px;
+    margin-bottom: 20px;
+  }
+
+  h1 span {
+    color: var(--accent);
+  }
+
+  .subtitle {
+    font-size: 20px;
+    color: var(--text-dim);
+    font-style: italic;
+    max-width: 560px;
+  }
+
+  /* METADATA BAR */
+  .meta-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    margin: 40px 0;
+  }
+
+  .meta-item {
+    background: var(--surface);
+    padding: 20px;
+  }
+
+  .meta-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
+
+  .meta-value {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  /* SECTIONS */
+  section {
+    padding: 48px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  h2 {
+    font-family: var(--mono);
+    font-size: 13px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  h2::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  p {
+    font-size: 17px;
+    margin-bottom: 16px;
+    color: var(--text);
+  }
+
+  p.dim { color: var(--text-dim); }
+
+  strong { color: var(--accent); font-weight: 600; }
+
+  /* ARCHITECTURE DIAGRAM */
+  .arch-flow {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 32px;
+    margin: 24px 0;
+    overflow-x: auto;
+  }
+
+  .flow-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+
+  .flow-row:last-child { margin-bottom: 0; }
+
+  .node {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 8px 14px;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    white-space: nowrap;
+  }
+
+  .node.source { border-color: var(--blue); color: var(--blue); }
+  .node.process { border-color: var(--amber); color: var(--amber); }
+  .node.filter { border-color: var(--red); color: var(--red); }
+  .node.output { border-color: var(--accent); color: var(--accent); background: rgba(61, 214, 140, 0.08); }
+
+  .arrow {
+    font-family: var(--mono);
+    color: var(--text-dim);
+    font-size: 14px;
+  }
+
+  .flow-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin-bottom: 8px;
+  }
+
+  /* STATS */
+  .stat-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    margin: 24px 0;
+  }
+
+  .stat {
+    background: var(--surface);
+    padding: 24px;
+    text-align: center;
+  }
+
+  .stat-number {
+    font-family: var(--mono);
+    font-size: 32px;
+    font-weight: 700;
+    color: var(--accent);
+    line-height: 1;
+    margin-bottom: 6px;
+  }
+
+  .stat-desc {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+  }
+
+  /* TIMELINE */
+  .timeline {
+    margin: 24px 0;
+    padding-left: 24px;
+    border-left: 2px solid var(--border);
+  }
+
+  .timeline-entry {
+    position: relative;
+    padding: 0 0 28px 24px;
+  }
+
+  .timeline-entry:last-child { padding-bottom: 0; }
+
+  .timeline-entry::before {
+    content: '';
+    position: absolute;
+    left: -29px;
+    top: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--surface);
+    border: 2px solid var(--accent);
+  }
+
+  .timeline-date {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 1px;
+    margin-bottom: 4px;
+  }
+
+  .timeline-text {
+    font-size: 15px;
+    color: var(--text-dim);
+    line-height: 1.6;
+  }
+
+  /* CODE BLOCK */
+  .code-block {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 24px;
+    margin: 20px 0;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.8;
+    color: var(--text-dim);
+    overflow-x: auto;
+  }
+
+  .code-block .comment { color: #555; }
+  .code-block .highlight { color: var(--accent); }
+  .code-block .value { color: var(--amber); }
+
+  /* TECH STACK */
+  .stack-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    margin: 24px 0;
+  }
+
+  .stack-category {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 20px;
+  }
+
+  .stack-cat-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 10px;
+  }
+
+  .stack-items {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--text-dim);
+    line-height: 2;
+  }
+
+  /* LESSONS */
+  .lesson {
+    background: var(--surface);
+    border-left: 3px solid var(--accent);
+    padding: 20px 24px;
+    margin: 16px 0;
+  }
+
+  .lesson-title {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 6px;
+  }
+
+  .lesson-body {
+    font-size: 15px;
+    color: var(--text-dim);
+    margin: 0;
+  }
+
+  /* FOOTER */
+  footer {
+    padding: 48px 0;
+    text-align: center;
+  }
+
+  .footer-name {
+    font-family: var(--mono);
+    font-size: 14px;
+    color: var(--text-dim);
+    letter-spacing: 1px;
+  }
+
+  .footer-link {
+    color: var(--accent);
+    text-decoration: none;
+    border-bottom: 1px solid transparent;
+    transition: border-color 0.2s;
+  }
+
+  .footer-link:hover { border-color: var(--accent); }
+
+  /* RESPONSIVE */
+  @media (max-width: 768px) {
+    .container { padding: 0 16px; }
+    header { padding: 48px 0 36px; }
+
+    h1 {
+      font-size: 28px;
+      letter-spacing: -1px;
+    }
+
+    .subtitle { font-size: 17px; }
+
+    .meta-bar {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .meta-item { padding: 14px; }
+    .meta-value { font-size: 13px; }
+
+    .stat-grid {
+      grid-template-columns: 1fr;
+    }
+
+    .stat { padding: 18px; }
+    .stat-number { font-size: 26px; }
+
+    .stack-grid {
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+
+    section { padding: 36px 0; }
+    p { font-size: 16px; }
+
+    /* architecture flow — stack vertically on mobile */
+    .arch-flow { padding: 20px 16px; }
+
+    .flow-row {
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .arrow {
+      transform: rotate(90deg);
+      font-size: 12px;
+    }
+
+    .node { font-size: 11px; padding: 6px 10px; }
+
+    /* lessons */
+    .lesson { padding: 16px; }
+    .lesson-title { font-size: 13px; }
+    .lesson-body { font-size: 14px; }
+
+    /* timeline */
+    .timeline { padding-left: 16px; }
+    .timeline-entry { padding-left: 16px; }
+    .timeline-text { font-size: 14px; }
+
+    /* code blocks */
+    .code-block { padding: 16px; font-size: 12px; }
+  }
+
+  @media (max-width: 380px) {
+    h1 { font-size: 24px; }
+    .meta-bar { grid-template-columns: 1fr; }
+    .subtitle { font-size: 15px; }
+  }
+</style>
+</head>
+<body>
+<div class="noise"></div>
+
+<div class="container">
+
+  <header>
+    <div class="tag">Case Study — Production System</div>
+    <h1>Briefing<span>Agent</span></h1>
+    <p class="subtitle">An autonomous AI pipeline that replaced doomscrolling with a curated 5am intelligence brief — built, deployed, and running in production.</p>
+  </header>
+
+  <div class="meta-bar">
+    <div class="meta-item">
+      <div class="meta-label">Role</div>
+      <div class="meta-value">Sole Engineer</div>
+    </div>
+    <div class="meta-item">
+      <div class="meta-label">Timeline</div>
+      <div class="meta-value">3 weeks</div>
+    </div>
+    <div class="meta-item">
+      <div class="meta-label">Status</div>
+      <div class="meta-value" style="color: var(--accent);">Live</div>
+    </div>
+    <div class="meta-item">
+      <div class="meta-label">Stack</div>
+      <div class="meta-value">Python · Fly.io</div>
+    </div>
+  </div>
+
+  <!-- PROBLEM -->
+  <section>
+    <h2>Problem</h2>
+    <p>I was spending 45+ minutes daily on Twitter and TikTok under the illusion I was "staying informed." The actual information yield was near zero. The attention cost was enormous — fragmented focus bleeding into my morning training and coding blocks.</p>
+    <p>I needed a system that would deliver genuinely relevant geopolitics, AI, and supply chain intelligence to me on my schedule — not an algorithm's. And I needed to build it myself, because no existing product filtered for the specific intersection of topics I care about.</p>
+    <p class="dim">The constraint: it had to be fully autonomous. No daily interaction. Wake up, read brief, move on.</p>
+  </section>
+
+  <!-- ARCHITECTURE -->
+  <section>
+    <h2>Architecture</h2>
+    <p>The pipeline is a directed acyclic graph orchestrated by LangGraph — each node is a discrete processing step with clear inputs, outputs, and failure boundaries.</p>
+
+    <div class="arch-flow">
+      <div class="flow-label">Ingestion Layer</div>
+      <div class="flow-row">
+        <div class="node source">NewsAPI</div>
+        <div class="node source">GDELT</div>
+        <div class="node source">RSS Feeds</div>
+        <div class="arrow">→</div>
+        <div class="node process">Deduplication</div>
+      </div>
+
+      <div class="flow-label" style="margin-top: 20px;">Intelligence Layer</div>
+      <div class="flow-row">
+        <div class="node process">Pinecone Embeddings</div>
+        <div class="arrow">→</div>
+        <div class="node filter">Haiku Relevance Scoring</div>
+        <div class="arrow">→</div>
+        <div class="node filter">Threshold Filter</div>
+      </div>
+
+      <div class="flow-label" style="margin-top: 20px;">Synthesis & Delivery</div>
+      <div class="flow-row">
+        <div class="node process">Claude Brief Generation</div>
+        <div class="arrow">→</div>
+        <div class="node output">Telegram @ 0500 MT</div>
+      </div>
+    </div>
+
+    <p>The critical design decision was the <strong>retrieval validation layer</strong> — Haiku scores every ingested story for relevance before it reaches the generation step. This prevents the most common RAG failure mode: generating confident summaries from irrelevant context. 96 stories go in. Only signal comes out.</p>
+  </section>
+
+  <!-- STATS -->
+  <section>
+    <h2>By The Numbers</h2>
+    <div class="stat-grid">
+      <div class="stat">
+        <div class="stat-number">96</div>
+        <div class="stat-desc">Stories ingested daily</div>
+      </div>
+      <div class="stat">
+        <div class="stat-number">3</div>
+        <div class="stat-desc">Source APIs</div>
+      </div>
+      <div class="stat">
+        <div class="stat-number">&lt;$0.05</div>
+        <div class="stat-desc">Daily API cost</div>
+      </div>
+    </div>
+    <div class="stat-grid">
+      <div class="stat">
+        <div class="stat-number">0500</div>
+        <div class="stat-desc">Daily delivery (MT)</div>
+      </div>
+      <div class="stat">
+        <div class="stat-number">0</div>
+        <div class="stat-desc">Manual intervention</div>
+      </div>
+      <div class="stat">
+        <div class="stat-number">45+</div>
+        <div class="stat-desc">Minutes reclaimed/day</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TECH STACK -->
+  <section>
+    <h2>Stack</h2>
+    <div class="stack-grid">
+      <div class="stack-category">
+        <div class="stack-cat-label">Orchestration</div>
+        <div class="stack-items">
+          LangGraph (DAG pipeline)<br>
+          FastAPI (trigger endpoint)<br>
+          Supercronic (cron scheduler)
+        </div>
+      </div>
+      <div class="stack-category">
+        <div class="stack-cat-label">Intelligence</div>
+        <div class="stack-items">
+          Claude Haiku (scoring)<br>
+          Claude Sonnet (synthesis)<br>
+          Pinecone (vector dedup)
+        </div>
+      </div>
+      <div class="stack-category">
+        <div class="stack-cat-label">Data Sources</div>
+        <div class="stack-items">
+          NewsAPI<br>
+          GDELT Project<br>
+          Custom RSS feeds
+        </div>
+      </div>
+      <div class="stack-category">
+        <div class="stack-cat-label">Infrastructure</div>
+        <div class="stack-items">
+          Fly.io (single machine)<br>
+          Docker (slim image)<br>
+          Telegram Bot API
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BUILD LOG -->
+  <section>
+    <h2>Build Log</h2>
+    <div class="timeline">
+      <div class="timeline-entry">
+        <div class="timeline-date">Week 1 — Scaffolding</div>
+        <div class="timeline-text">Designed the LangGraph DAG. Built ingestion nodes for all three sources. Implemented Pinecone vector store for semantic deduplication — stories too similar to previously seen content get dropped before scoring.</div>
+      </div>
+      <div class="timeline-entry">
+        <div class="timeline-date">Week 2 — Intelligence Layer</div>
+        <div class="timeline-text">Built the Haiku scoring node — each story gets a relevance score against my interest profile (geopolitics, AI engineering, supply chains, prediction markets). Threshold filter passes only high-signal stories to the synthesis step. Pipeline running locally end-to-end.</div>
+      </div>
+      <div class="timeline-entry">
+        <div class="timeline-date">Week 3 — Deploy & Debug</div>
+        <div class="timeline-text">Deployed to Fly.io. Hit the classic Docker issues — missing curl in slim image, health check race conditions from heavy LangChain imports, duplicate machine spin-up. Solved each. API credits ran dry on first live run (96 stories ingested, 0 scored). Topped up. Pipeline fired. First real brief delivered at 0500 MT on March 27, 2026.</div>
+      </div>
+      <div class="timeline-entry">
+        <div class="timeline-date">Post-Launch</div>
+        <div class="timeline-text">Running daily in production. Deleted TikTok and Twitter. The information diet shifted from algorithm-curated dopamine to self-defined intelligence. Total daily cost is less than a cup of coffee per month.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- DECISIONS -->
+  <section>
+    <h2>Key Decisions</h2>
+
+    <div class="lesson">
+      <div class="lesson-title">Retrieval validation before generation</div>
+      <p class="lesson-body">Most RAG systems fail not at generation but at retrieval — they generate confident answers from garbage context. The Haiku scoring node acts as an explicit quality gate. Stories that don't pass relevance threshold never reach the synthesis model. This is the pattern that makes the output trustworthy.</p>
+    </div>
+
+    <div class="lesson">
+      <div class="lesson-title">Graceful degradation over hard failure</div>
+      <p class="lesson-body">When API credits ran out, every Claude call returned a 400 and zero stories passed. The fix wasn't just "add credits" — it was designing the scoring node to fall back to a default pass-through when the API is unreachable. An unfiltered brief beats no brief. Smart brief beats unfiltered brief. The system degrades in layers rather than shattering.</p>
+    </div>
+
+    <div class="lesson">
+      <div class="lesson-title">Supercronic over system cron</div>
+      <p class="lesson-body">Fly.io containers don't have traditional cron. Supercronic is purpose-built for containers — proper logging to stdout (captured by fly logs), no syslog dependency, no PID file management. One binary, one crontab, one background process.</p>
+    </div>
+
+    <div class="lesson">
+      <div class="lesson-title">Single machine, not serverless</div>
+      <p class="lesson-body">Fly.io initially spun up two machines that both processed the same /run trigger, producing duplicate briefs. Scaling to one machine eliminated the concurrency problem. For a personal tool with one daily execution, simplicity beats distributed architecture every time.</p>
+    </div>
+  </section>
+
+  <!-- WHAT I LEARNED -->
+  <section>
+    <h2>What This Taught Me</h2>
+    <p>The hardest part of building an agent isn't the LLM integration — it's the <strong>plumbing</strong>. Docker images that don't have curl. Health checks that fire before your app boots. Billing forms with broken JavaScript. Two machines silently duplicating work. The actual AI part (score this story, synthesize these articles) was the simplest layer in the stack.</p>
+    <p>The second lesson was personal: <strong>building a replacement for a bad habit only works if the replacement is automatic.</strong> If I had to open an app and click "generate brief," I'd open Twitter instead. The system works because it requires zero daily decisions. It just arrives.</p>
+    <p class="dim">This was my first production agent. It replaced a $0/month attention hemorrhage with a ~$1.50/month intelligence system. The ROI isn't measured in dollars — it's measured in the 45 minutes of focused morning I got back, every single day.</p>
+  </section>
+
+  <footer>
+    <p class="footer-name">
+      Juan Carmona · <a href="https://poroq.com" class="footer-link">poroq.com</a>
+    </p>
+  </footer>
+
+</div>
+</body>
+</html>

@@ -1,0 +1,12 @@
+# One backward-compatible change to the shared /usr/local/bin/pull-deploy, so a build
+# that is not a web page can say which file proves it is complete. psv and jmcz.page
+# set nothing and keep the index.html check.
+--- pull-deploy
++++ pull-deploy
+@@
+ EXCLUDES=()
++REQUIRE=index.html
+ source "$1"
+@@
+-if ! (cd src && bash -euo pipefail -c "$BUILD_CMD") || [[ ! -s $OUT/index.html ]]; then
++if ! (cd src && bash -euo pipefail -c "$BUILD_CMD") || [[ ! -s $OUT/$REQUIRE ]]; then

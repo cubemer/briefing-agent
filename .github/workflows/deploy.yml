@@ -1,4 +1,4 @@
-name: Test and deploy
+name: Test and release
 
 on:
   push:
@@ -18,19 +18,21 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
 
-  deploy:
+  # The server follows the `release` branch (deploy/README.md). Moving it to a
+  # commit is the deploy, so it moves only after that commit's tests pass.
+  release:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    concurrency: deploy
+    concurrency: release
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - uses: superfly/flyctl-actions/setup-flyctl@master
-
-      - run: flyctl deploy --remote-only
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        with:
+          fetch-depth: 0
+      - name: fast-forward release to the tested commit
+        run: git push origin "$GITHUB_SHA:refs/heads/release"

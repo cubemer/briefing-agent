@@ -5,6 +5,7 @@ finished lines and may quote them; it never produces a figure of its own.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date
 
@@ -244,6 +245,20 @@ async def collect_figures(store: Store | None = None, today: date | None = None)
     buys = await safe("Form 4", fetch_form4_buys(), [])
     series: dict[str, list[Observation]] = {**fred, **eia, **cot, **psd}
 
+    def record() -> tuple[list[Figure], list, list, bool]:
+        return _record(series, new_13d, form_d, buys, store, today)
+
+    # SQLite and the z-score maths block; run them off the event loop
+    figures, fresh_13d, fresh_buys, cold_start = await asyncio.to_thread(record)
+    lines, refs = filing_lines(fresh_13d, fresh_buys, today)
+    return Collected(
+        figures=figures, filing_lines=lines, filing_refs=refs,
+        errors=errors, cold_start=cold_start,
+    )
+
+
+def _record(series, new_13d, form_d, buys, store: Store | None, today: date | None):
+    """Store what was fetched and work out what is new. Runs in a worker thread."""
     own_store = store is None
     store = store or Store()
     try:
@@ -270,8 +285,4 @@ async def collect_figures(store: Store | None = None, today: date | None = None)
     finally:
         if own_store:
             store.close()
-    lines, refs = filing_lines(fresh_13d, fresh_buys, today)
-    return Collected(
-        figures=figures, filing_lines=lines, filing_refs=refs,
-        errors=errors, cold_start=cold_start,
-    )
+    return figures, fresh_13d, fresh_buys, cold_start

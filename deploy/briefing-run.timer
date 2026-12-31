@@ -1,0 +1,12 @@
+# 5:00 in Denver all year, daylight saving included. Persistent: a run missed
+# while the machine was off starts when it comes back.
+[Unit]
+Description=Morning brief at 05:00 America/Denver
+
+[Timer]
+OnCalendar=*-*-* 05:00:00 America/Denver
+AccuracySec=1s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

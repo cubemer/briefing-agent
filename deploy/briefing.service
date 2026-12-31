@@ -1,0 +1,35 @@
+# briefing: the morning brief app (FastAPI under uvicorn), on loopback only.
+# Install to /etc/systemd/system/briefing.service. Settings and secrets are in
+# /etc/briefing/env (root, 0600), never in this unit: values set with Environment=
+# can be read by any user through `systemctl show`.
+[Unit]
+Description=Morning brief app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=briefing
+Group=briefing
+WorkingDirectory=/opt/briefing/app
+ExecStart=/opt/briefing/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8096 --no-proxy-headers
+EnvironmentFile=/etc/briefing/env
+Environment=HOME=/var/lib/briefing PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+StateDirectory=briefing
+StateDirectoryMode=0750
+Restart=always
+RestartSec=5
+MemoryMax=1G
+
+# The code and its virtual environment belong to another user (pulldeploy) and the
+# file system is read-only here, so the running app cannot rewrite itself.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

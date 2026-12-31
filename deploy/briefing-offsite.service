@@ -1,0 +1,24 @@
+# briefing-offsite: put the newest snapshot where botanica's 04:00 UTC backup
+# carries it off the machine, as field does. Started by briefing-backup on success.
+# The destination folder must exist before the first run:
+#   mkdir /home/jmcz/services/pocketbase-botanica/pb_data/_briefing
+# The snapshot is a closed, plain SQLite file, so a file copy is safe here.
+[Unit]
+Description=Copy the newest brief snapshot into botanica's backup
+
+[Service]
+Type=oneshot
+User=jmcz
+Group=jmcz
+SupplementaryGroups=briefing
+ExecStart=/bin/sh -c 'set -eu; newest=$(ls -1 /var/lib/briefing/snapshots/history-*.sqlite | tail -n 1); cp "$newest" "$DEST/.history.partial"; mv "$DEST/.history.partial" "$DEST/history.sqlite"'
+Environment=DEST=/home/jmcz/services/pocketbase-botanica/pb_data/_briefing
+Nice=10
+TimeoutStartSec=5min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/jmcz/services/pocketbase-botanica/pb_data/_briefing
+PrivatePIDs=true
+InaccessiblePaths=-/run/user

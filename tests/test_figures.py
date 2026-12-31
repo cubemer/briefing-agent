@@ -253,7 +253,7 @@ async def test_brief_has_one_link_and_the_references_page_has_the_rest():
         await store_deliver_node(state)
     text = send.call_args[0][0]
     assert text.count("http") == 1
-    assert text.splitlines()[-1].startswith("Sources: https://morning-brief-agent.fly.dev/refs/20")
+    assert text.splitlines()[-1].startswith("Sources: https://briefing.poroq.com/refs/20")
 
     day, body, refs = Store().get_brief()
     assert body == text and text.endswith(f"/refs/{day}")

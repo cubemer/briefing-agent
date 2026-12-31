@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# briefing-activate: put a newly fetched build of the brief app into service.
+# Install by hand to /usr/local/bin/briefing-activate (root, 0755). It is run as
+# root by briefing-deploy.service and is never updated from the repo on its own.
+# Root executes nothing from the fetched build: pip and the file copies run as
+# pulldeploy, and root only restarts the service and reads its health.
+set -euo pipefail
+export LC_ALL=C
+
+BASE=/opt/briefing
+IN=$BASE/incoming       # written by pull-deploy
+APP=$BASE/app           # what the service runs
+PREV=$BASE/previous     # the build before this one, for rolling back
+STATE=/var/lib/briefing-deploy
+PD_HOME=/var/lib/pull-deploy/briefing
+URL=http://127.0.0.1:8096
+
+mkdir -p "$STATE"
+new=$(cat "$IN/COMMIT" 2>/dev/null || true)
+[[ -n $new ]] || exit 0                                   # nothing fetched yet
+[[ $new =~ ^[0-9a-f]{40}$ ]] || { echo "<3>bad COMMIT file in $IN" >&2; exit 1; }
+[[ $new != "$(cat "$STATE/active" 2>/dev/null || true)" ]] || exit 0
+[[ $new != "$(cat "$STATE/failed" 2>/dev/null || true)" ]] || exit 0   # already reported
+
+# Never restart under a run: ask the app, and wait for the next tick if it is busy.
+if systemctl is-active --quiet briefing; then
+  status=$(curl -fsS --max-time 5 -H @/etc/briefing/run-header "$URL/status" || true)
+  if [[ $status == *'"status":"running"'* ]]; then
+    echo "a run is in progress; $new waits for the next tick"
+    exit 0
+  fi
+fi
+
+as_deploy() { runuser -u pulldeploy -- env HOME="$PD_HOME" "$@"; }
+install_deps() { as_deploy "$BASE/venv/bin/pip" install --quiet --disable-pip-version-check -r "$1/requirements.txt"; }
+copy() { as_deploy rsync -a --delete "$1/" "$2/"; }
+healthy() {
+  for _ in $(seq 1 30); do
+    curl -fsS --max-time 3 -o /dev/null "$URL/health" && return 0
+    sleep 1
+  done
+  return 1
+}
+
+[[ ! -s $APP/COMMIT ]] || copy "$APP" "$PREV"
+
+if install_deps "$IN" && copy "$IN" "$APP" && systemctl restart briefing && healthy; then
+  echo "$new" > "$STATE/active"
+  rm -f "$STATE/failed" /etc/motd.d/briefing-deploy
+  echo "briefing is now at $new"
+  exit 0
+fi
+
+echo "$new" > "$STATE/failed"
+echo "<3>ACTIVATION FAILED for $new" >&2
+if [[ -s $PREV/COMMIT ]]; then
+  if install_deps "$PREV" && copy "$PREV" "$APP" && systemctl restart briefing && healthy; then
+    echo "<4>rolled back to $(cat "$PREV/COMMIT")" >&2
+  else
+    echo "<2>ROLLBACK FAILED: briefing is down" >&2
+  fi
+fi
+exit 1

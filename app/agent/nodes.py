@@ -5,6 +5,7 @@ import logging
 import operator
 from datetime import datetime, timezone
 from typing import Annotated, TypedDict
+from zoneinfo import ZoneInfo
 
 from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage
@@ -430,6 +431,11 @@ def _plain_synthesis(summaries, shown, filing_lines) -> str:
     return " ".join(parts) or "No significant stories today."
 
 
+def brief_day() -> str:
+    """The brief's date where it is read. A late-evening run in Denver is still that day."""
+    return datetime.now(ZoneInfo("America/Denver")).strftime("%Y-%m-%d")
+
+
 async def store_deliver_node(state: BriefingState) -> dict:
     """Node 7: Store in Pinecone and deliver via Telegram."""
     summaries = state.get("summaries", [])
@@ -449,7 +455,7 @@ async def store_deliver_node(state: BriefingState) -> dict:
         return {"final_brief": "", "errors": [error_msg]}
 
     # Format the brief
-    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    today = brief_day()
     notes = [e if len(e) <= 160 else e[:157] + "..." for e in dict.fromkeys(errors)][:MAX_NOTES]
     refs_url = f"{settings.public_url.rstrip('/')}/refs/{today}"
 
@@ -479,12 +485,16 @@ async def store_deliver_node(state: BriefingState) -> dict:
         + [figure_reference(f) for f in shown]
         + filing_refs
     )
-    try:
+    def save() -> None:
         store = Store()
         try:
             store.save_brief(today, formatted, refs)
+            store.save_picks(today, [f.series_id for f in shown])
         finally:
             store.close()
+
+    try:
+        await asyncio.to_thread(save)
     except Exception as e:
         logger.error("Could not save the references page: %s", type(e).__name__)
 

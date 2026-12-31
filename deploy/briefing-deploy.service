@@ -1,0 +1,19 @@
+# briefing-deploy: follow the public repo's `release` branch. Same shape as
+# psv-deploy, plus one root step that puts a new build into service.
+[Unit]
+Description=Pull and deploy the brief app from GitHub
+Wants=network-online.target
+After=network-online.target
+OnFailure=briefing-deploy-failed.service
+
+[Service]
+Type=oneshot
+User=pulldeploy
+StateDirectory=pull-deploy/briefing
+Environment=HOME=%S/pull-deploy/briefing
+Environment=GIT_TERMINAL_PROMPT=0 GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=30
+PrivateTmp=true
+TimeoutStartSec=10min
+ExecStart=/usr/local/bin/pull-deploy /etc/pull-deploy/briefing.conf
+# runs as root, after a clean fetch: install, swap in, restart, check, roll back
+ExecStartPost=+/usr/local/bin/briefing-activate

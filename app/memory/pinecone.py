@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from datetime import datetime, timezone
@@ -36,6 +37,10 @@ class BriefMemory:
         return result.data[0].values
 
     async def filter_seen(self, stories: list[Story]) -> list[Story]:
+        # The Pinecone client blocks; keep it off the event loop so the server stays up
+        return await asyncio.to_thread(self._filter_seen, stories)
+
+    def _filter_seen(self, stories: list[Story]) -> list[Story]:
         if not stories:
             return []
 
@@ -63,6 +68,10 @@ class BriefMemory:
         return novel
 
     async def store_brief(self, brief_text: str, story_urls: list[str]) -> None:
+        # The Pinecone client blocks; keep it off the event loop so the server stays up
+        return await asyncio.to_thread(self._store_brief, brief_text, story_urls)
+
+    def _store_brief(self, brief_text: str, story_urls: list[str]) -> None:
         try:
             vectors = self._embed([brief_text])
             ts = int(time.time())
@@ -83,6 +92,10 @@ class BriefMemory:
             logger.error("Failed to store brief in Pinecone: %s", e)
 
     async def store_stories(self, stories: list[Story]) -> None:
+        # The Pinecone client blocks; keep it off the event loop so the server stays up
+        return await asyncio.to_thread(self._store_stories, stories)
+
+    def _store_stories(self, stories: list[Story]) -> None:
         if not stories:
             return
         try:
@@ -107,6 +120,10 @@ class BriefMemory:
             logger.error("Failed to store stories in Pinecone: %s", e)
 
     async def cleanup_old(self, days: int | None = None) -> None:
+        # The Pinecone client blocks; keep it off the event loop so the server stays up
+        return await asyncio.to_thread(self._cleanup_old, days)
+
+    def _cleanup_old(self, days: int | None = None) -> None:
         ttl = days or settings.memory_ttl_days
         cutoff = int(time.time()) - (ttl * 86400)
         try:

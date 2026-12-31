@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# cf-realip: write nginx's list of addresses allowed to name the real visitor.
+# Install to /usr/local/sbin/cf-realip (root, 0755). Run it once by hand, then after
+# every cf-firewall run (deploy/README.md shows the one-line drop-in).
+#
+# The ranges come from the firewall's own saved sets (cloudflare4, cloudflare6), which
+# cf-firewall has already fetched and checked, so the two can never disagree.
+# nginx is reloaded only if the new file passes `nginx -t`; otherwise the old one is put back.
+set -euo pipefail
+export LC_ALL=C
+
+OUT=/etc/nginx/snippets/cloudflare-realip.conf
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+
+{
+  echo "# Written by /usr/local/sbin/cf-realip from the firewall's Cloudflare sets. Do not edit."
+  for set in cloudflare4 cloudflare6; do
+    firewall-cmd --permanent --ipset="$set" --get-entries
+  done | grep -E '^[0-9a-fA-F:.]+/[0-9]+$' | sort -u | sed 's/^/set_real_ip_from /; s/$/;/'
+  echo "real_ip_header CF-Connecting-IP;"
+} > "$tmp"
+
+count=$(grep -c '^set_real_ip_from ' "$tmp" || true)
+[[ $count -ge 10 ]] || { echo "cf-realip: only $count ranges found; nginx unchanged" >&2; exit 1; }
+
+if [[ -f $OUT ]] && cmp -s "$tmp" "$OUT"; then
+  exit 0
+fi
+[[ ! -f $OUT ]] || cp -p "$OUT" "$OUT.bak"
+install -o root -g root -m 0644 "$tmp" "$OUT"
+if nginx -t 2>/dev/null; then
+  systemctl reload nginx
+  echo "cf-realip: $count ranges written, nginx reloaded"
+else
+  if [[ -f $OUT.bak ]]; then mv "$OUT.bak" "$OUT"; else rm -f "$OUT"; fi
+  echo "cf-realip: nginx refused the new list; the old one is back" >&2
+  exit 1
+fi

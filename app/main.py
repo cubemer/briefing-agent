@@ -1,18 +1,18 @@
 import asyncio
+import hmac
 import logging
-import re
 import time
 from enum import Enum
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
 
 from app.agent.graph import briefing_graph
 from app.agent.nodes import BriefingState
 from app.config import settings
-from app.delivery.refs_page import render_refs
 from app.delivery.telegram import send_failure_alert
-from app.memory.store import Store
+from app.web.auth import LoginRequired
+from app.web.routes import login_redirect, router as web_router
 
 logging.basicConfig(
     level=logging.INFO,
@@ -22,7 +22,14 @@ logging.basicConfig(
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Morning Brief Agent")
+# No generated API docs: they would list the routes to anyone who asked
+app = FastAPI(title="Morning Brief Agent", docs_url=None, redoc_url=None, openapi_url=None)
+app.include_router(web_router)
+
+
+@app.exception_handler(LoginRequired)
+async def _to_login(request: Request, exc: LoginRequired):
+    return login_redirect(exc.next_path)
 
 
 class RunStatus(str, Enum):
@@ -70,12 +77,15 @@ async def _run_pipeline():
 
     try:
         result = await briefing_graph.ainvoke(initial_state)
+        delivered = bool(result.get("final_brief"))
         _run_state.update({
-            "status": RunStatus.DELIVERED if result.get("final_brief") else RunStatus.EMPTY,
+            "status": RunStatus.DELIVERED if delivered else RunStatus.EMPTY,
             "finished_at": time.time(),
             "bullets": len(result.get("summaries", [])),
             "errors": result.get("errors", []),
         })
+        if delivered:
+            await _heartbeat()
     except Exception as e:
         logger.exception("Pipeline failed")
         await send_failure_alert(
@@ -93,37 +103,39 @@ async def health():
     return {"status": "ok"}
 
 
-def local_only(request: Request) -> None:
-    """Refuse callers outside this machine: a run spends API credits and messages Telegram.
+async def _heartbeat() -> None:
+    """Tell the outside monitor that today's brief went out. Never fails the run."""
+    if not settings.heartbeat_url:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            (await client.get(settings.heartbeat_url)).raise_for_status()
+    except httpx.HTTPError as e:
+        # The URL is the monitor's only credential, so log the error's type and nothing else
+        logger.error("Heartbeat ping failed: %s", type(e).__name__)
 
-    Requests through fly.io's proxy arrive from a non-loopback address and carry
-    Fly-Client-IP. Either one is enough to refuse.
+
+FORWARDED = ("fly-client-ip", "x-real-ip", "x-forwarded-for", "cf-connecting-ip")
+
+
+def run_guard(request: Request) -> None:
+    """Refuse everyone but this machine's own timer: a run spends API credits and messages Telegram.
+
+    Three layers. With no RUN_TOKEN set the routes are closed. The caller must be on
+    loopback and must not have come through a proxy (nginx and Fly both add a header;
+    behind nginx every visitor would otherwise look local). And the token must match.
     """
+    if not settings.run_token:
+        raise HTTPException(status_code=503, detail="Runs are not set up")
     host = request.client.host if request.client else ""
-    if host not in ("127.0.0.1", "::1") or "fly-client-ip" in request.headers:
+    if host not in ("127.0.0.1", "::1") or any(h in request.headers for h in FORWARDED):
+        raise HTTPException(status_code=403, detail="Runs can only be started from this machine")
+    given = request.headers.get("x-run-token", "")
+    if not hmac.compare_digest(given.encode(), settings.run_token.encode()):
         raise HTTPException(status_code=403, detail="Runs can only be started from this machine")
 
 
-_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
-@app.get("/refs", response_class=HTMLResponse)
-@app.get("/refs/{day}", response_class=HTMLResponse)
-async def references(day: str | None = None):
-    """The sources behind one day's brief (the newest when no day is given)."""
-    if day is not None and not _DAY.match(day):
-        raise HTTPException(status_code=404, detail="No brief for that day")
-    store = Store()
-    try:
-        found = store.get_brief(day)
-    finally:
-        store.close()
-    if found is None:
-        raise HTTPException(status_code=404, detail="No brief for that day")
-    return HTMLResponse(render_refs(found[0], found[2]))
-
-
-@app.post("/run", dependencies=[Depends(local_only)])
+@app.post("/run", dependencies=[Depends(run_guard)])
 async def run_brief():
     if _run_state["status"] == RunStatus.RUNNING:
         elapsed = time.time() - (_run_state["started_at"] or time.time())
@@ -133,7 +145,7 @@ async def run_brief():
     return {"status": "accepted", "message": "Pipeline started. GET /status to check progress."}
 
 
-@app.get("/status")
+@app.get("/status", dependencies=[Depends(run_guard)])
 async def get_status():
     result = {**_run_state, "status": _run_state["status"].value}
     if _run_state["started_at"] and _run_state["finished_at"]:
